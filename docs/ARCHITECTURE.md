@@ -10,7 +10,7 @@ A Cargo workspace with three crates:
 | Crate | Role | Rule |
 |---|---|---|
 | `crates/ffr-core` | The engine: devices, partitions, file systems, signatures, carving, scanning, recovery, imaging | No GUI, no network, no install code. The app talks to it only through `start_scan`, `start_recovery`, `start_imaging` and the read-only device API |
-| `crates/ffr-app` | The egui app: screens, widgets, settings, elevation, install and update | Never writes to the disk being recovered |
+| `crates/ffr-app` | The GPUI app: screens, widgets, settings, elevation, install and update | Never writes to the disk being recovered |
 | `crates/xtask` | `cargo xtask …`: version bumps, icons and installer pictures, the test sample files | Build tooling in Rust (no npm, no shell scripts) |
 
 **The disk being scanned is only ever opened read-only**, and recovery refuses a destination on that same disk.
@@ -77,11 +77,12 @@ path), a pool of writer threads, and a manifest of what was recovered and from w
 
 | Path | Role |
 |---|---|
-| `main.rs` | CLI flags, self-install dispatch, elevation, the GUI |
-| `app.rs` | Global state, the screen router, the sidebar shell, dialogs, job polling |
-| `screens/` | Source → Scan → Results → Recover, plus Settings and About |
-| `widgets/` | Disk cards, sector map, progress ring, sparkline, hex view, chips, toasts, icons |
-| `preview.rs` | Thumbnails decoded off-thread (LRU of 200), text and hex of the first 4 KiB |
+| `main.rs` | CLI flags, self-install dispatch, elevation, the GPUI window (system title bar, full-size caption buttons) |
+| `app.rs` | Global state, the screen router and job polling: a timer drains the engine's channels every 100 ms while a job runs (every second otherwise) and redraws only when something shown changed |
+| `shell.rs` | The root view: the sidebar's 1 → 4 step flow, dialogs, toasts, the keyboard |
+| `screens/` | Source → Scan → Results → Recover, plus Settings and About (the results table is a `uniform_list`: only rows on screen are built) |
+| `widgets/` | Icons (embedded Lucide SVGs as GPUI assets), the text field, buttons, cards, toasts (`mod.rs`); the progress ring, sector map and sparkline, painted (`charts.rs`); disk cards (`disk_card.rs`) |
+| `preview.rs` | Thumbnails decoded off-thread into ≤ 640 px PNGs (LRU of 200), text and hex of the first 4 KiB |
 | `elevate.rs` | Admin / root per OS: a manifest on Windows, `pkexec` on Linux, `osascript` on macOS |
 | `settings.rs` | `settings.toml`, saved on a worker thread |
 | `updater.rs` | GitHub releases, SHA-256 verified; never during a scan or recovery, never as root, never in local builds, never without the user clicking Update |

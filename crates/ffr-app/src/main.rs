@@ -10,13 +10,13 @@ mod platform_window;
 mod preview;
 mod screens;
 mod settings;
+mod shell;
 mod theme;
 mod updater;
 mod widgets;
 
 use branding::{APP_NAME, VERSION};
 use std::process::ExitCode;
-use std::sync::Arc;
 
 const USAGE: &str =
     "Usage: fast-file-recovery [--version] [--here] [--portable] [--uninstall [--delete-data]]
@@ -49,43 +49,6 @@ fn init_logging() -> Option<tracing_appender::non_blocking::WorkerGuard> {
         .ok()?;
     elevate::give_to_original_user(&dir);
     Some(guard)
-}
-
-fn icon() -> Option<eframe::egui::IconData> {
-    let img = image::load_from_memory(branding::ICON_256).ok()?.to_rgba8();
-    Some(eframe::egui::IconData {
-        width: img.width(),
-        height: img.height(),
-        rgba: img.into_raw(),
-    })
-}
-
-fn native_options(
-    settings: &settings::Settings,
-    renderer: eframe::Renderer,
-) -> eframe::NativeOptions {
-    let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_title(APP_NAME)
-        .with_app_id(branding::APP_ID)
-        .with_inner_size([1200.0, 780.0])
-        .with_min_inner_size([960.0, 640.0]);
-    if let Some(w) = settings.window {
-        if w.w >= 960.0 && w.h >= 640.0 {
-            viewport = viewport.with_inner_size([w.w, w.h]);
-        }
-        if w.x > -2000.0 && w.y > -2000.0 {
-            viewport = viewport.with_position([w.x, w.y]);
-        }
-    }
-    if let Some(i) = icon() {
-        viewport = viewport.with_icon(Arc::new(i));
-    }
-    eframe::NativeOptions {
-        viewport,
-        renderer,
-        persist_window: false,
-        ..Default::default()
-    }
 }
 
 fn main() -> ExitCode {
@@ -134,30 +97,73 @@ fn main() -> ExitCode {
     tracing::info!("data folder: {}", paths::data_dir().display());
     let settings = settings::Settings::load();
 
-    let run = |renderer: eframe::Renderer,
-               settings: settings::Settings,
-               startup: install::StartupOffer| {
-        let opts = native_options(&settings, renderer);
-        eframe::run_native(
-            APP_NAME,
-            opts,
-            Box::new(move |cc| Ok(Box::new(app::FfrApp::new(cc, settings, startup)))),
-        )
+    run_window(settings, startup);
+    ExitCode::SUCCESS
+}
+
+fn run_window(settings: settings::Settings, startup: install::StartupOffer) {
+    use gpui::{
+        point, prelude::*, px, size, App, Application, Bounds, TitlebarOptions, WindowBounds,
+        WindowOptions,
     };
-    let result = match run(eframe::Renderer::Wgpu, settings.clone(), startup.clone()) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            tracing::warn!("wgpu renderer failed ({e}); falling back to OpenGL");
-            run(eframe::Renderer::Glow, settings, startup)
-        }
-    };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            tracing::error!("could not start the window: {e}");
-            platform_window::attach_console();
-            eprintln!("Fast File Recovery could not open its window: {e}");
-            ExitCode::FAILURE
-        }
-    }
+    use std::borrow::Cow;
+    Application::new()
+        .with_assets(widgets::Assets)
+        .run(move |cx: &mut App| {
+            let _ = cx.text_system().add_fonts(vec![
+                Cow::Borrowed(include_bytes!("../../../assets/fonts/Inter-Regular.ttf").as_slice()),
+                Cow::Borrowed(
+                    include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf").as_slice(),
+                ),
+                Cow::Borrowed(
+                    include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice(),
+                ),
+            ]);
+            let bounds = match settings
+                .window
+                .filter(|w| w.w >= 960.0 && w.h >= 640.0 && w.x > -2000.0 && w.y > -2000.0)
+            {
+                Some(w) => Bounds {
+                    origin: point(px(w.x), px(w.y)),
+                    size: size(px(w.w), px(w.h)),
+                },
+                None => Bounds::centered(None, size(px(1200.), px(780.)), cx),
+            };
+            let opened = cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    // (the system's own title bar: full-size minimise / maximise / close, snap layouts on Windows 11)
+                    titlebar: Some(TitlebarOptions {
+                        title: Some(APP_NAME.into()),
+                        ..Default::default()
+                    }),
+                    window_min_size: Some(size(px(960.), px(640.))),
+                    app_id: Some(branding::APP_ID.into()),
+                    ..Default::default()
+                },
+                |window, cx| {
+                    platform_window::set_window_icons(window);
+                    let view = cx
+                        .new(|cx| app::FfrApp::new(settings.clone(), startup.clone(), window, cx));
+                    let v = view.clone();
+                    window.on_window_should_close(cx, move |window, cx| {
+                        v.update(cx, |app, _| app.remember_window(window));
+                        true
+                    });
+                    view
+                },
+            );
+            match opened {
+                Ok(_) => {
+                    cx.on_window_closed(|cx| cx.quit()).detach();
+                    cx.activate(true);
+                }
+                Err(e) => {
+                    tracing::error!("could not start the window: {e}");
+                    platform_window::attach_console();
+                    eprintln!("Fast File Recovery could not open its window: {e}");
+                    cx.quit();
+                }
+            }
+        });
 }

@@ -1,219 +1,194 @@
-//! Disk card: bus icon, model, size, badges and a clickable partition bar.
+//! A disk card on the Source screen: bus icon, model, size, badges, and a partition bar whose segments pick a
+//! single partition to scan.
 
-use super::icons::{self, Icon};
-use crate::theme::{self, Palette};
-use eframe::egui::{self, CornerRadius, Rect, Sense, Stroke, Ui, Vec2};
+use gpui::{div, prelude::*, px, Context, FontWeight, Rgba};
+
+use super::{chip, icon, tip, Icon};
+use crate::app::FfrApp;
+use crate::theme::{Palette, MONO};
 use ffr_core::device::{DeviceInfo, DeviceKind, FsType};
 use ffr_core::util::human_size;
 
-pub struct CardResponse {
-    pub clicked: bool,
-    /// A partition segment was clicked (scan just that partition).
-    pub partition: Option<u32>,
-}
-
-fn fs_color(p: &Palette, fs: &FsType) -> egui::Color32 {
+fn fs_color(p: Palette, fs: &FsType) -> Rgba {
     match fs {
         FsType::Ntfs => p.images,
         FsType::Fat12 | FsType::Fat16 | FsType::Fat32 | FsType::ExFat => p.documents,
         FsType::Ext | FsType::Btrfs | FsType::Xfs => p.audio,
         FsType::Apfs | FsType::HfsPlus => p.video,
         FsType::Iso9660 => p.archives,
-        _ => p.muted,
+        _ => p.faint,
     }
 }
 
 pub fn disk_card(
-    ui: &mut Ui,
-    p: &Palette,
+    p: Palette,
+    cx: &mut Context<FfrApp>,
+    idx: usize,
     dev: &DeviceInfo,
     selected: bool,
-    selected_partition: Option<u32>,
-    width: f32,
-) -> CardResponse {
-    let height = 132.0;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
-    let mut out = CardResponse {
-        clicked: false,
-        partition: None,
-    };
-    if !ui.is_rect_visible(rect) {
-        return out;
+    part: Option<u32>,
+    busy: bool,
+) -> impl IntoElement {
+    let id = dev.id.clone();
+    let mut badges = div().flex().flex_wrap().gap(px(6.));
+    if dev.is_system {
+        badges = badges.child(chip(p, "System disk", p.warning));
     }
-    let h = ui
-        .ctx()
-        .animate_bool_with_time(resp.id, resp.hovered(), theme::ANIM);
-    let s = ui
-        .ctx()
-        .animate_bool_with_time(resp.id.with("sel"), selected, theme::ANIM);
-    let fill = Palette::mix(p.surface, p.raised, h.max(s));
-    let stroke = Palette::mix(Palette::mix(p.border, p.muted, h * 0.4), p.accent, s);
-    let radius = CornerRadius::same(theme::CARD_RADIUS);
-    // Resting shadow that deepens on hover, so the card lifts under the pointer.
-    let mut sh = p.soft_shadow();
-    sh.color = Palette::soft(
-        sh.color,
-        (sh.color.a() as f32 * (0.35 + 0.65 * h.max(s))) as u8,
-    );
-    sh.blur = (8.0 + 14.0 * h.max(s)) as u8;
-    ui.painter().add(sh.as_shape(rect, radius));
-    if s > 0.0 {
-        ui.painter().rect_filled(
-            rect.expand(3.0 * s),
-            CornerRadius::same(theme::CARD_RADIUS + 3),
-            Palette::soft(p.accent, (34.0 * s) as u8),
-        );
+    if dev.removable {
+        badges = badges.child(chip(p, "Removable", p.audio));
     }
-    ui.painter().rect(
-        rect,
-        radius,
-        fill,
-        Stroke::new(if selected { 1.5_f32 } else { 1.0_f32 }, stroke),
-        egui::StrokeKind::Inside,
-    );
-    let pad = 14.0;
-    let icon_rect = Rect::from_min_size(rect.min + Vec2::splat(pad), Vec2::splat(36.0));
-    ui.painter().rect_filled(
-        icon_rect,
-        CornerRadius::same(9),
-        Palette::soft(p.accent, 40),
-    );
-    icons::paint(
-        ui,
-        icon_rect.shrink(8.0),
-        Icon::for_bus(dev.bus, dev.kind == DeviceKind::ImageFile),
-        p.accent,
-    );
-    // Selected: a check badge in the top-right corner.
-    if s > 0.0 {
-        let c = egui::pos2(rect.right() - pad - 9.0, rect.top() + pad + 9.0);
-        ui.painter()
-            .circle_filled(c, 10.0 * s, Palette::mix(p.surface, p.accent, s));
-        icons::paint(
-            ui,
-            Rect::from_center_size(c, Vec2::splat(12.0 * s)),
-            Icon::Check,
-            p.on_accent,
-        );
+    if !dev.readable && dev.kind != DeviceKind::ImageFile {
+        badges = badges.child(chip(p, "Needs admin", p.danger));
     }
-    let tx = icon_rect.right() + 12.0;
-    let max_w = rect.right() - tx - pad - 26.0;
-    let title = ui
-        .painter()
-        .layout(dev.model.clone(), theme::semibold(14.0), p.text, max_w);
-    ui.painter()
-        .galley(egui::pos2(tx, rect.top() + pad - 1.0), title, p.text);
+    match dev.rotational {
+        Some(true) => badges = badges.child(chip(p, "HDD", p.faint)),
+        Some(false) => badges = badges.child(chip(p, "SSD", p.faint)),
+        None => {}
+    }
     let kind = if dev.kind == DeviceKind::ImageFile {
         "Disk image".to_string()
     } else {
         format!("{} · {}", dev.bus.label(), dev.id)
     };
-    ui.painter().text(
-        egui::pos2(tx, rect.top() + pad + 20.0),
-        egui::Align2::LEFT_TOP,
-        format!("{} · {kind}", human_size(dev.size)),
-        theme::mono(11.5),
-        p.muted,
-    );
-    // Badges
-    let mut bx = tx;
-    let by = rect.top() + pad + 38.0;
-    let mut badge = |text: &str, color: egui::Color32| {
-        let g =
-            ui.painter()
-                .layout_no_wrap(text.to_string(), egui::FontId::proportional(11.0), color);
-        let r = Rect::from_min_size(egui::pos2(bx, by), g.size() + Vec2::new(12.0, 4.0));
-        ui.painter()
-            .rect_filled(r, CornerRadius::same(4), Palette::soft(color, 36));
-        ui.painter().galley(r.min + Vec2::new(6.0, 2.0), g, color);
-        bx = r.right() + 6.0;
-    };
-    if dev.is_system {
-        badge("System disk", p.warning);
-    }
-    if dev.removable {
-        badge("Removable", p.audio);
-    }
-    if !dev.readable && dev.kind != DeviceKind::ImageFile {
-        badge("Needs admin", p.danger);
-    }
-    if dev.rotational == Some(true) {
-        badge("HDD", p.muted);
-    } else if dev.rotational == Some(false) {
-        badge("SSD", p.muted);
-    }
 
-    // Partition bar
-    let bar = Rect::from_min_max(
-        egui::pos2(rect.left() + pad, rect.bottom() - pad - 22.0),
-        egui::pos2(rect.right() - pad, rect.bottom() - pad),
-    );
-    ui.painter()
-        .rect_filled(bar, CornerRadius::same(5), p.map_unread);
     let size = dev.size.max(1) as f64;
-    let mut clicked_part = None;
-    for (i, part) in dev.partitions.iter().enumerate() {
-        let x0 = bar.left() + (part.offset as f64 / size * bar.width() as f64) as f32;
-        let x1 = bar.left() + ((part.offset + part.len) as f64 / size * bar.width() as f64) as f32;
-        let seg = Rect::from_min_max(
-            egui::pos2(x0.max(bar.left()) + 1.0, bar.top() + 1.0),
-            egui::pos2(x1.min(bar.right()).max(x0 + 4.0) - 1.0, bar.bottom() - 1.0),
-        );
-        let id = resp.id.with(("part", i));
-        let pr = ui.interact(seg, id, Sense::click());
-        let hov = ui
-            .ctx()
-            .animate_bool_with_time(id, pr.hovered(), theme::ANIM);
-        let is_sel = selected && selected_partition == Some(part.index);
-        let base = fs_color(p, &part.fs);
-        let col = Palette::soft(
-            base,
-            (110.0 + 80.0 * hov + if is_sel { 65.0 } else { 0.0 }) as u8,
-        );
-        ui.painter().rect_filled(seg, CornerRadius::same(4), col);
-        if is_sel {
-            ui.painter().rect_stroke(
-                seg,
-                CornerRadius::same(4),
-                Stroke::new(1.5_f32, p.text),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let label = match &part.label {
-            Some(l) => format!("{} {l}", part.fs.label()),
-            None => part.fs.label().to_string(),
+    let mut bar = div()
+        .relative()
+        .h(px(24.))
+        .w_full()
+        .rounded(px(6.))
+        .bg(p.map_unread);
+    for (i, pt) in dev.partitions.iter().enumerate() {
+        let left = (pt.offset as f64 / size) as f32;
+        let width = (pt.len as f64 / size).max(0.012) as f32;
+        let is_sel = selected && part == Some(pt.index);
+        let c = fs_color(p, &pt.fs);
+        let label = match &pt.label {
+            Some(l) => format!("{} {l}", pt.fs.label()),
+            None => pt.fs.label().to_string(),
         };
-        if seg.width() > 48.0 {
-            let g = ui.painter().layout(
-                label.clone(),
-                egui::FontId::proportional(11.0),
-                p.text,
-                seg.width() - 8.0,
-            );
-            let g_rect = Rect::from_center_size(seg.center(), g.size());
-            if g.size().x <= seg.width() - 6.0 {
-                ui.painter().galley(g_rect.min, g, p.text);
-            }
-        }
-        let tip = format!(
-            "{label}\n{} at {}{}\nClick to scan just this partition",
-            human_size(part.len),
-            human_size(part.offset),
-            if part.mount_points.is_empty() {
+        let note = format!(
+            "{label} · {} at {}{} · click to scan just this partition",
+            human_size(pt.len),
+            human_size(pt.offset),
+            if pt.mount_points.is_empty() {
                 String::new()
             } else {
-                format!("\nMounted at {}", part.mount_points.join(", "))
+                format!(" · mounted at {}", pt.mount_points.join(", "))
             }
         );
-        if pr.on_hover_text(tip).clicked() {
-            clicked_part = Some(part.index);
-        }
+        let (pid, index) = (id.clone(), pt.index);
+        bar = bar.child(
+            div()
+                .id(("part", idx * 1000 + i))
+                .absolute()
+                .top(px(1.))
+                .bottom(px(1.))
+                .left(gpui::relative(left))
+                .w(gpui::relative(width.min(1.0 - left)))
+                .px(px(4.))
+                .rounded(px(5.))
+                .bg(Palette::soft(c, if is_sel { 0.85 } else { 0.45 }))
+                .hover(move |s| s.bg(Palette::soft(c, 0.7)))
+                .when(is_sel, |d| d.border_1().border_color(p.text))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(11.))
+                .text_color(p.text)
+                .whitespace_nowrap()
+                .child(label)
+                .tooltip(tip(p, note))
+                .when(!busy, |d| {
+                    d.cursor_pointer()
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            cx.stop_propagation();
+                            app.selected = Some((pid.clone(), Some(index)));
+                            cx.notify();
+                        }))
+                }),
+        );
     }
-    if clicked_part.is_some() {
-        out.partition = clicked_part;
-        out.clicked = true;
-    } else if resp.clicked() {
-        out.clicked = true;
-    }
-    out
+
+    let hover = p.surface2;
+    div()
+        .id(("disk", idx))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .p(px(14.))
+        .rounded(px(16.))
+        .bg(if selected { p.surface2 } else { p.surface })
+        .border_1()
+        .border_color(if selected { p.accent } else { p.border })
+        .when(!selected, move |d| d.hover(move |s| s.bg(hover)))
+        .when(!busy, |d| d.cursor_pointer())
+        .child(
+            div()
+                .flex()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .size(px(38.))
+                        .flex_none()
+                        .rounded(px(10.))
+                        .bg(p.accent_soft)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(
+                            Icon::for_bus(dev.bus, dev.kind == DeviceKind::ImageFile),
+                            19.,
+                            p.accent,
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(dev.model.clone()),
+                        )
+                        .child(
+                            div()
+                                .font_family(MONO)
+                                .text_size(px(11.5))
+                                .text_color(p.muted)
+                                .whitespace_nowrap()
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .child(format!("{} · {kind}", human_size(dev.size))),
+                        )
+                        .child(badges),
+                )
+                .when(selected, |d| {
+                    d.child(
+                        div()
+                            .size(px(20.))
+                            .rounded(px(10.))
+                            .bg(p.accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(Icon::Check, 12., p.on_accent)),
+                    )
+                }),
+        )
+        .child(bar)
+        .when(!busy, |d| {
+            d.on_click(cx.listener(move |app, _, _, cx| {
+                app.selected = Some((id.clone(), None));
+                cx.notify();
+            }))
+        })
 }

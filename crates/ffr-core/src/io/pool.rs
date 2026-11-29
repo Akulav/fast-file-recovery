@@ -59,14 +59,16 @@ impl BufferPool {
         Self { tx, rx, buf_len }
     }
 
-    /// Number of buffers and size so the pool stays within `2 × cores`, 1 GiB and 25 % of RAM.
+    /// Number of buffers: one per matching core plus a few for the readers and the queues between them, within
+    /// 512 MiB and 1/8 of the RAM (a big disk scanned on a many-core PC no longer takes 1 GiB). Fewer buffers than
+    /// cores only matters when the disk outruns the matcher, which it doesn't at 16 MiB chunks.
     pub fn sizing(chunk: usize, cores: usize, total_ram: Option<u64>) -> usize {
-        let mut cap: u64 = 1 << 30;
+        let mut cap: u64 = 512 << 20;
         if let Some(ram) = total_ram {
-            cap = cap.min(ram / 4);
+            cap = cap.min(ram / 8);
         }
         let by_mem = (cap / chunk.max(1) as u64).max(2) as usize;
-        (2 * cores).clamp(2, by_mem.max(2))
+        (cores + 4).clamp(2, by_mem.max(2))
     }
 
     pub fn buf_len(&self) -> usize {
@@ -119,6 +121,19 @@ impl Drop for PooledBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pool_stays_small() {
+        const MIB: usize = 1 << 20;
+        // 16 cores, 16 MiB chunks, plenty of RAM: one per core + 4, well under the cap.
+        assert_eq!(BufferPool::sizing(16 * MIB, 16, Some(64 << 30)), 20);
+        // 64 cores: capped at 512 MiB.
+        assert_eq!(BufferPool::sizing(16 * MIB, 64, Some(64 << 30)), 32);
+        // 2 GiB of RAM: capped at 1/8 = 256 MiB → 16.
+        assert_eq!(BufferPool::sizing(16 * MIB, 64, Some(2 << 30)), 16);
+        // Never fewer than two.
+        assert_eq!(BufferPool::sizing(64 * MIB, 1, Some(64 << 20)), 2);
+    }
 
     #[test]
     fn aligned() {

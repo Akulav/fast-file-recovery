@@ -4,6 +4,22 @@ All notable changes to Fast File Recovery are documented here. The format follow
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
+### Changed
+- **A new window, drawn with GPUI** (Zed's GPU-accelerated UI) instead of egui. The system's own title bar with
+  full-size Windows 11 minimise / maximise / close buttons and snap layouts; the look of Akulav's other apps
+  (AutoNode, AkulavBox) in dark and light (or following the system), with the same category colours.
+- **Idle means idle:** the window sleeps between changes. Jobs are polled every 100 ms only while one runs, once a
+  second otherwise, and the window redraws only when something it shows changed.
+- **Less memory on big disks:** the read buffers are one per core plus four, within 512 MiB and 1/8 of the RAM
+  (they could reach 1 GiB). Scans on fast disks are unchanged: the matcher keeps up.
+- The results list builds only the rows on screen, so a million found files scroll smoothly; PgUp / PgDn move by 20.
+- Previews are decoded off the window's thread into small thumbnails, as before, and show at their real size.
+
+### Added
+- The About screen lists the keyboard shortcuts.
+
 ## [0.4.0] - 2026-11-22
 
 ### Changed

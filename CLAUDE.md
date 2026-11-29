@@ -5,7 +5,7 @@
 | OS | Target | Release file (the only file for that OS) |
 |---|---|---|
 | Windows 10/11 x64 | `x86_64-pc-windows-msvc` | `FastFileRecovery-setup.exe` |
-| Linux x64 | `x86_64-unknown-linux-gnu` (built with `cargo zigbuild` for glibc 2.28+) | `fast-file-recovery-linux-x64` |
+| Linux x64 | `x86_64-unknown-linux-gnu` (built natively on Ubuntu 22.04: glibc 2.35+, X11 or Wayland) | `fast-file-recovery-linux-x64` |
 | macOS Apple Silicon | `aarch64-apple-darwin` | `fast-file-recovery-macos-arm64` |
 
 The same file does both jobs on each OS: it installs the app the first time and updates it later. There are no separate update packages, no DMG, no MSI and no zip. Each release has three binaries plus `SHA256SUMS.txt`.
@@ -20,7 +20,7 @@ This file is the architecture spec and the working rules. The release workflow, 
 2. **Lock the source disk** for the length of a scan, so the OS cannot write to it or reuse freed clusters (§5.2).
 3. **Speed is a feature.** The scan saturates the device's sequential read speed, and matching runs on every core (§5.4). The UI never blocks.
 4. **Results appear live.** Found files show up while the scan runs, grouped by extension and category, and can be previewed.
-5. **Look clean and beautiful.** The UI is themed, consistent and animated, with no default-egui look (§6).
+5. **Look clean and beautiful.** The UI is themed and consistent, the look of Akulav's other apps (§6).
 6. **Branding:** "Made by Akulav" appears in the sidebar footer, the About screen, the exe and setup version info, the Linux `.desktop` comment and the macOS `Info.plist`.
 7. **Icons everywhere:** the exe file, the setup file, the running process and window, the taskbar or dock, the uninstaller entry, the Linux desktop entry and the macOS bundle (§9).
 
@@ -30,9 +30,9 @@ This file is the architecture spec and the working rules. The release workflow, 
 
 | Concern | Choice | Why |
 |---|---|---|
-| GUI | `eframe` / `egui` (wgpu backend, `glow` fallback) + `egui_extras` (virtual tables, images) | Pure Rust, immediate mode, fast to iterate, easy to theme fully |
+| GUI | `gpui` (Zed's GPU UI; the system title bar with full-size Windows 11 caption buttons; `uniform_list` for the virtual results table) | Pure Rust, GPU-drawn, idles at no work between changes |
 | Fonts | Segoe UI from Windows on Windows; Inter (UI) elsewhere + JetBrains Mono (hex and sizes), embedded with `include_bytes!` (both OFL, licences in `assets/fonts/`) | Windows 11's own look on Windows, the same clean look elsewhere |
-| Icons in UI | Embedded Lucide SVGs rasterized with `egui_extras` svg feature | Crisp at any DPI |
+| Icons in UI | Embedded Lucide SVGs served to GPUI as assets (`widgets::Assets`), tinted per use | Crisp at any DPI |
 | Parallelism | `rayon` (matching), dedicated `std::thread` I/O readers, `crossbeam-channel` | Predictable pipeline and bounded memory |
 | Pattern search | `aho-corasick` (DFA, `MatchKind::Standard`, overlapping) + `memchr` for footers | One pass finds every signature at GB/s |
 | Hashing | `sha2` (update verification), `blake3` (recovered file manifest) | |
@@ -87,9 +87,10 @@ Do not add a dependency that needs a C toolchain beyond MSVC or the system linke
 │  │  ├─ ffr.rc / ffr.manifest
 │  │  └─ src/
 │  │     ├─ main.rs           # CLI flags, self-install dispatch, elevation, start GUI
-│  │     ├─ app.rs            # eframe::App, screen router, global state
-│  │     ├─ theme.rs          # palette, fonts, egui Style, spacing tokens
-│  │     ├─ widgets/          # disk_card, progress_ring, sector_map, sparkline, chip, toast, hex_view
+│  │     ├─ app.rs            # global state, job polling (tick), screen router
+│  │     ├─ shell.rs          # root view: sidebar step flow, dialogs, toasts, keyboard
+│  │     ├─ theme.rs          # palette (light + dark) and font names
+│  │     ├─ widgets/          # mod.rs (icons, field, buttons, cards, toasts), charts.rs (ring, sector map, sparkline), disk_card.rs
 │  │     ├─ screens/          # source.rs, scan.rs, results.rs, recover.rs, settings.rs, about.rs
 │  │     ├─ preview.rs        # async thumbnail and preview decoding
 │  │     ├─ settings.rs       # load/save settings.toml
@@ -177,7 +178,7 @@ ext4, btrfs, APFS and HFS+ metadata recovery is out of scope for v1 (carving cov
 ```
 
 - **Chunks:** 16 MiB by default (setting: 4 to 64 MiB), aligned to the physical sector size. Each chunk is matched with an **overlap** equal to the longest `signature offset + magic length` (≤ 4 KiB) so hits across boundaries are not lost. Each hit is owned by the chunk where it starts, so there are no duplicates.
-- **BufferPool:** page-aligned buffers allocated once (`2 × cores` buffers, capped at 1 GiB total and at 25 % of RAM). Bounded channels give backpressure, so memory is O(pool) no matter the disk size.
+- **BufferPool:** page-aligned buffers allocated once (`cores + 4` buffers, capped at 512 MiB total and at 1/8 of RAM). Bounded channels give backpressure, so memory is O(pool) no matter the disk size.
 - **I/O strategy:** rotational or USB disks get **one** sequential reader. NVMe/SSD get **Q = 4** readers on interleaved chunk indices (setting: queue depth 1 to 16). Windows uses `ReadFile` with `OVERLAPPED` offsets; Unix uses `pread`.
 - **Matching:** one `AhoCorasick` automaton built from every enabled signature's magic bytes. When a magic sits at a fixed offset inside the file (MP4 `ftyp` at +4, TAR `ustar` at +257, ISO `CD001` at +0x8001), the hit is shifted back. Optional `sector_aligned` signatures (most file systems start files on cluster boundaries) are only accepted at `offset % 512 == 0` when the setting "Only cluster-aligned starts" is on. It is on by default, which cuts false positives a lot.
 - **Resolve:** each hit goes to its format's `SizeResolver` (§5.5) which may read more from the device (through its own read-only handle and a small LRU cache of 1 MiB blocks). Resolvers run on the rayon pool and are time- and byte-bounded.
@@ -236,7 +237,7 @@ pub fn start_imaging(source: SourceSpec, dest: PathBuf, opts: ImageOptions) -> (
 enum ScanEvent { Phase(Phase), Progress { bytes_done, bytes_total, bytes_per_sec, eta }, Hits(Vec<Hit>), BadRange(Range<u64>), SectorMap(Vec<u8>), Warning(String), Done(Summary), Failed(ScanError) }
 ```
 
-Events are batched by the engine to at most 10 per second. The GUI drains the channel at the start of each frame and calls `ctx.request_repaint_after(100 ms)` while a job runs. Hits are kept in a `Vec<Hit>` (≈ 48 bytes each) plus per-category/extension indices, so 5 million hits stay under 300 MB.
+Events are batched by the engine to at most 10 per second. The GUI drains the channels from a timer (every 100 ms while a job runs, every second otherwise) and redraws only when something it shows changed. Hits are kept in a `Vec<Hit>` (≈ 48 bytes each) plus per-category/extension indices, so 5 million hits stay under 300 MB.
 
 ---
 
@@ -244,12 +245,10 @@ Events are batched by the engine to at most 10 per second. The GUI drains the ch
 
 ### 6.1 Design system (`theme.rs`)
 
-- **Themes:** Dark (default) and Light, plus "Follow system". All colors come from one `Palette` struct, and there are **no raw `Color32` literals outside `theme.rs`**.
-- **Dark palette** (Windows 11 dark, like Akulav's Hyve): flat background `#202020` (`paint_backdrop`), cards and panels `#2B2B2B` (`Palette::glass` = surface) with a hairline `#3A3A3A` border, raised `#323232`, text `#FFFFFF`, muted `#CFCFCF`, accent `#60CDFF` (hover `#5ABCE9`, black text on it), success `#6CCB5F`, warning `#FCE100`, danger `#FF99A4`. Category colors: Images `#60CDFF`, Video `#B47CFF`, Audio `#2BC4A9`, Documents `#F2A93B`, Archives `#E86E5A`, Other `#8A91A0`. No glows, gradients or translucency.
-- **Light palette:** Windows 11 light (`#F3F3F3` base, `#FBFBFB` cards, accent `#005FB8`), contrast ≥ 4.5:1.
-- **Type:** Segoe UI on Windows (read from the system fonts; it can't be shipped), Inter elsewhere: 13 px body, 12 px small, 15 px section titles, 22 px screen titles (semibold). JetBrains Mono for offsets, sizes, hex and throughput.
-- **Shape and space:** 8 px spacing grid, 8 px corner radius on cards, 4 px on controls, 1 px borders, soft shadow on raised cards only. The sidebar is Windows 11's navigation pane, flat on the window background; the current page's nav item gets a faint layer and a short accent pill on its left edge (`paint_active_pill`). The window uses the system title bar.
-- **Motion:** 150 ms ease-out on hover/selection (`ctx.animate_bool_with_time`), smooth progress values (lerp), no motion while the user scrolls a table.
+- **Themes:** Dark (default) and Light, plus "Follow system". All colours come from one `Palette` struct (`gpui::Rgba`); there are **no raw colours outside `theme.rs`**.
+- **Tokens:** AutoNode / AkulavBox's (the owner's shared look): dark `#0a0c11` background, `#13161d` / `#1b1f28` surfaces, hairline borders, accent `#5b9dff`; light `#f4f6fa` / `#ffffff`, accent `#2d6fe8`; the blue → indigo brand gradient `#3a8dff → #5e5ce6` on primary buttons; good / warn / bad. Category colours: Images, Video, Audio, Documents, Archives, Other (per theme). A unit test keeps text ≥ 4.5:1 and status colours ≥ 3:1 on their surfaces.
+- **Type:** Segoe UI Variable on Windows (the system's), Inter elsewhere (bundled); JetBrains Mono for offsets, sizes, hex and throughput. 13 px body, 12 px small, 15 px section titles, 24 px screen titles.
+- **Shape and space:** 16 px cards, 10 px controls, 1 px borders. The sidebar is flat on the window background; the current page gets a faint layer and a short accent pill on its left edge. The window uses the system title bar (full-size caption buttons, snap layouts).
 - **DPI:** honors OS scale. The layout works from a 960×640 minimum window up to 4K.
 
 ### 6.2 Shell
@@ -263,7 +262,7 @@ Events are batched by the engine to at most 10 per second. The GUI drains the ch
 
 1. **Source:** a grid of **disk cards**: bus icon, model, size, "System disk" / "Removable" badges, and a **partition bar** (colored segments with fs type and label; click one to scan just that partition). Actions: "Open disk image…", "Create disk image…", refresh. Below the grid there are scan-mode segmented buttons (Quick / Deep / Full), a format-preset dropdown and a **Lock disk** toggle (on, with a tooltip explaining why). Without admin rights, a banner says so and has a relaunch button.
 2. **Scan:** a large **progress ring** (percent, bytes done/total), live **throughput sparkline** (last 60 s) with MB/s, ETA, elapsed time and current phase. A **sector map** (grid of ~4,000 cells, each covering 1/4000 of the disk: unread / read / contains hits / bad) fills in as the scan runs. **Category counters** (chip per category with live count and total size) sit below. Buttons: Pause/Resume, Stop, and "View results" (usable while scanning).
-3. **Results:** on the left, a **filter rail**: category chips → extension list with counts and checkboxes, size range slider, confidence filter, "Has original name", a search box (name/ext/offset). In the middle, a **virtualized table** (`egui_extras::TableBuilder`, rows drawn only when visible; 1 M rows must scroll at 60 fps) with columns: ☐, icon, name, ext, size, confidence (dot), offset, original path / modified date. Sortable; shift-click range select; Ctrl+A selects all filtered rows. On the right, a **preview panel**: image thumbnail (decoded off-thread, LRU cache of 200), text preview for text formats, metadata (dimensions, duration, title), and a **hex view** of the first 4 KiB for everything else. A footer shows the selection count and total size, plus "Recover selected →".
+3. **Results:** on the left, a **filter rail**: category chips → extension list with counts and checkboxes, size range slider, confidence filter, "Has original name", a search box (name/ext/offset). In the middle, a **virtualized table** (GPUI `uniform_list`, rows built only when visible; 1 M rows must scroll at 60 fps) with columns: ☐, icon, name, ext, size, confidence (dot), offset, original path / modified date. Sortable; shift-click range select; Ctrl+A selects all filtered rows. On the right, a **preview panel**: image thumbnail (decoded off-thread, LRU cache of 200), text preview for text formats, metadata (dimensions, duration, title), and a **hex view** of the first 4 KiB for everything else. A footer shows the selection count and total size, plus "Recover selected →".
 4. **Recover:** destination picker (with a free-space bar), layout option, checks shown as a list with ✓ / ✗ and reasons ("Destination is on a different disk ✓"). Start → progress (files done/total, bytes, speed, current file). When done: summary card (recovered, partial, failed), "Open folder", "Open report".
 5. **Settings:** Appearance (theme), Scanning (chunk size, queue depth, retries, cluster-aligned only, default mode), Formats (full list with checkboxes and presets), Recovery (layout, partial-file policy, write timestamps), Updates (auto-check on/off), Advanced (open log folder, reset settings).
 6. **About:** large icon, name, version, "Made by Akulav", repo link, licence, OS/arch, **Check for updates** button, and **Update** button (shown once an update is found) with release notes from the GitHub release body rendered as simple markdown.
@@ -315,7 +314,7 @@ Events are batched by the engine to at most 10 per second. The GUI drains the ch
 ### 8.2 Linux: self-installing binary
 
 `fast-file-recovery-linux-x64`, on start:
-- If it runs from outside the install folder and no install exists → show a small **install dialog** in the egui window with an **install folder** field (default `~/.local/share/fast-file-recovery`) and "Install" / "Just run it". Install = copy itself to `<folder>/fast-file-recovery`, write `.ffr-install`, remember the folder, `chmod 755`, symlink `~/.local/bin/fast-file-recovery`, write `~/.local/share/applications/fast-file-recovery.desktop` (`Comment=Recover deleted files — Made by Akulav`, `Icon=fast-file-recovery`, `StartupWMClass=fast-file-recovery`), write icons from embedded PNGs into `~/.local/share/icons/hicolor/<size>/apps/`, run `update-desktop-database`/`gtk-update-icon-cache` if present (ignore failures), then relaunch from the install location.
+- If it runs from outside the install folder and no install exists → show a small **install dialog** in the window with an **install folder** field (default `~/.local/share/fast-file-recovery`) and "Install" / "Just run it". Install = copy itself to `<folder>/fast-file-recovery`, write `.ffr-install`, remember the folder, `chmod 755`, symlink `~/.local/bin/fast-file-recovery`, write `~/.local/share/applications/fast-file-recovery.desktop` (`Comment=Recover deleted files — Made by Akulav`, `Icon=fast-file-recovery`, `StartupWMClass=fast-file-recovery`), write icons from embedded PNGs into `~/.local/share/icons/hicolor/<size>/apps/`, run `update-desktop-database`/`gtk-update-icon-cache` if present (ignore failures), then relaunch from the install location.
 - If an install exists and this binary is newer → offer "Update installed copy" (into its folder).
 - Flags: `--version`, `--here` (run without installing or prompting), `--portable`, `--uninstall [--delete-data]`.
 
@@ -345,7 +344,7 @@ Events are batched by the engine to at most 10 per second. The GUI drains the ch
 
 - `assets/icon.svg` is the only source. `cargo xtask icons` renders it with `resvg` to PNG 16 to 1024 and builds `icon.ico` (16, 24, 32, 48, 64, 128, 256) and `icon.icns`. Generated files are committed.
 - **Windows exe:** `ffr.rc` → `1 ICON "../../assets/icons/icon.ico"` + `VERSIONINFO` (CompanyName "Akulav", FileDescription "Fast File Recovery", ProductName, LegalCopyright "Made by Akulav", versions from `CARGO_PKG_VERSION`) + manifest. It is compiled by `build.rs` via `embed-resource`.
-- **Running process / window / taskbar:** `ViewportBuilder::with_icon` from the embedded 256 px PNG on all OSes. On Windows also send `WM_SETICON` for `ICON_SMALL` (16 px) and `ICON_BIG` (32 px) from the exe resource so the taskbar and Alt-Tab use the sharp `.ico` frames.
+- **Running process / window / taskbar:** GPUI uses the exe's icon resource `1` as the window class icon; FFR also sends `WM_SETICON` for `ICON_SMALL` (16 px) and `ICON_BIG` (32 px) so the taskbar and Alt-Tab use the sharp `.ico` frames. FFR embeds its own manifest, so GPUI's `windows-manifest` feature stays off (two manifests collide at link time).
 - **Setup + uninstaller:** `SetupIconFile`, `UninstallDisplayIcon` (§8.1).
 - **Linux:** hicolor PNGs + `.desktop` `Icon=` + matching app id.
 - **macOS:** `icon.icns` in the bundle + `CFBundleIconFile`.
@@ -374,7 +373,7 @@ One workflow, `.github/workflows/build.yml` (**Build & Release**), the same logi
 2. **lint:** `cargo fmt --all --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 3. **windows / linux / macos** (each tests, then builds its one file):
    - Windows: `cargo test` → `cargo build --release --locked -p ffr-app` → Inno Setup (`choco install innosetup` when missing) → `FastFileRecovery-setup.exe`.
-   - Linux: GUI dev packages for tests, `cargo test` + the ignored round-trip test → `cargo zigbuild --release -p ffr-app --target x86_64-unknown-linux-gnu.2.28` (glibc 2.28+) → `fast-file-recovery-linux-x64`.
+   - Linux (Ubuntu 22.04): GPUI's window-system dev packages, `cargo test` + the ignored round-trip test → `cargo build --release -p ffr-app` (glibc 2.35+) → `fast-file-recovery-linux-x64`.
    - macOS 15 (arm64): `cargo test` → build `aarch64-apple-darwin` → `codesign --force -s -` → `fast-file-recovery-macos-arm64`.
 4. **release** (needs all of the above, only when `release=true`): `SHA256SUMS.txt`, notes = that version's changelog section + a download table + checksums → tag `vX.Y.Z` on the built commit → GitHub release (title `Fast File Recovery vX.Y.Z`, 3 binaries + `SHA256SUMS.txt`, pre-release flag, latest when stable).
 

@@ -1,159 +1,251 @@
-//! About screen: identity, version, updates and release notes.
+//! About screen: identity, version, updates (with release notes) and the safety promises.
+
+use gpui::{div, img, prelude::*, px, AnyElement, Context, FontWeight, Window};
 
 use crate::app::FfrApp;
 use crate::branding::{self, APP_NAME, LICENSE, MADE_BY, REPO_URL, TAGLINE, VERSION};
-use crate::theme;
+use crate::shell::page;
+use crate::theme::{Palette, MONO};
 use crate::updater::{UpdateState, Updater};
-use crate::widgets::{self, icons::Icon};
-use eframe::egui::{self, RichText, Ui, Vec2};
+use crate::widgets::{
+    self, banner, button, card, icon, progress_bar, section_title, small, top_bar, Icon, Kind,
+};
 use ffr_core::util::human_size;
 
-/// Very small markdown renderer for release notes (headings, bullets, paragraphs).
-fn markdown(ui: &mut Ui, p: &theme::Palette, text: &str) {
-    for line in text.lines() {
+/// Release notes as simple text: headings bold, bullets with a dot; no markup shown.
+fn markdown(p: Palette, text: &str) -> impl IntoElement {
+    let mut out = div().flex().flex_col().gap(px(3.));
+    for line in text.lines().take(60) {
         let t = line.trim_end();
+        let clean = |s: &str| s.replace("**", "").replace('`', "");
         if let Some(h) = t
             .strip_prefix("### ")
             .or_else(|| t.strip_prefix("## "))
             .or_else(|| t.strip_prefix("# "))
         {
-            ui.add_space(4.0);
-            ui.label(RichText::new(h).font(theme::semibold(14.0)).color(p.text));
+            out = out.child(
+                div()
+                    .mt(px(4.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(clean(h)),
+            );
         } else if let Some(b) = t
             .trim_start()
             .strip_prefix("- ")
             .or_else(|| t.trim_start().strip_prefix("* "))
         {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("•").color(p.accent));
-                ui.label(RichText::new(b.replace("**", "").replace('`', "")).color(p.text));
-            });
-        } else if t.is_empty() {
-            ui.add_space(4.0);
-        } else {
-            ui.label(RichText::new(t.replace("**", "").replace('`', "")).color(p.text));
+            out = out.child(
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(div().text_color(p.accent).child("•"))
+                    .child(div().flex_1().child(clean(b))),
+            );
+        } else if !t.is_empty() {
+            out = out.child(div().child(clean(t)));
         }
     }
+    out
 }
 
-pub fn ui(app: &mut FfrApp, ui: &mut Ui) {
+pub fn ui(app: &mut FfrApp, _window: &mut Window, cx: &mut Context<FfrApp>) -> AnyElement {
     let p = app.p;
-    widgets::top_bar(ui, &p, "About", TAGLINE, |_| {});
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        widgets::card(&p).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Image::from_bytes("bytes://ffr-icon-256.png", branding::ICON_256)
-                        .fit_to_exact_size(Vec2::splat(96.0)),
-                );
-                ui.add_space(12.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(APP_NAME).font(theme::semibold(24.0)).color(p.text));
-                    ui.label(RichText::new(format!("Version {VERSION}")).font(theme::mono(13.0)).color(p.muted));
-                    ui.label(RichText::new(MADE_BY).font(theme::semibold(13.0)).color(p.accent));
-                    ui.hyperlink_to(REPO_URL, REPO_URL);
-                    ui.label(widgets::small_muted(&p, format!("{LICENSE} · {}", branding::os_arch())));
-                    if crate::elevate::is_elevated() {
-                        ui.label(widgets::small_muted(&p, "Running with administrator rights"));
-                    }
-                });
-            });
-        });
-        ui.add_space(theme::SPACE);
-        widgets::card(&p).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            widgets::section_title(ui, &p, "Updates");
-            if let Some(reason) = Updater::disabled_reason() {
-                ui.label(widgets::muted(&p, reason));
-                return;
+    let icon_img = std::sync::Arc::new(gpui::Image::from_bytes(
+        gpui::ImageFormat::Png,
+        branding::ICON_256.to_vec(),
+    ));
+    let identity = card(p).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(18.))
+            .child(img(icon_img).size(px(96.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(24.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(APP_NAME),
+                    )
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(px(13.))
+                            .text_color(p.muted)
+                            .child(format!("Version {VERSION}")),
+                    )
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.accent)
+                            .child(MADE_BY),
+                    )
+                    .child(
+                        div()
+                            .id("repo")
+                            .text_color(p.accent)
+                            .cursor_pointer()
+                            .child(REPO_URL)
+                            .on_click(|_, _, _| {
+                                let _ = crate::app::open_path(std::path::Path::new(REPO_URL));
+                            }),
+                    )
+                    .child(small(p, format!("{LICENSE} · {}", branding::os_arch())))
+                    .when(crate::elevate::is_elevated(), |d| {
+                        d.child(small(p, "Running with administrator rights"))
+                    }),
+            ),
+    );
+
+    let mut updates = card(p).child(section_title(p, "Updates"));
+    if let Some(reason) = Updater::disabled_reason() {
+        updates = updates.child(widgets::muted(p, reason));
+    } else {
+        let job = app.job_running();
+        let busy = app.updater.busy();
+        let mut row = div().flex().gap(px(8.)).child(
+            button(
+                "check-upd",
+                p,
+                Some(Icon::Refresh),
+                "Check for updates",
+                Kind::Secondary,
+                !busy,
+            )
+            .when(!busy, |b| {
+                b.on_click(cx.listener(|app, _, _, cx| {
+                    app.updater.check_now();
+                    cx.notify();
+                }))
+            }),
+        );
+        if let Some(r) = app.updater.available() {
+            row = row.child(
+                button(
+                    "do-upd",
+                    p,
+                    Some(Icon::Download),
+                    format!("Update to v{}", r.version),
+                    Kind::Primary,
+                    !job,
+                )
+                .when(!job, |b| {
+                    b.on_click(cx.listener(|app, _, _, cx| {
+                        app.updater.start_update();
+                        cx.notify();
+                    }))
+                }),
+            );
+        }
+        updates = updates.child(row);
+        if job && app.updater.available().is_some() {
+            updates = updates.child(
+                div()
+                    .text_color(p.warning)
+                    .child("Finish or stop the current job first."),
+            );
+        }
+        updates = match &app.updater.state {
+            UpdateState::Idle => updates.child(widgets::muted(p, "Not checked yet.")),
+            UpdateState::Checking => updates.child(widgets::muted(p, "Checking…")),
+            UpdateState::UpToDate => updates.child(
+                div()
+                    .text_color(p.success)
+                    .child("You have the latest version."),
+            ),
+            UpdateState::Available(r) => updates
+                .child(
+                    div()
+                        .text_color(p.accent)
+                        .child(format!("Version {} is available.", r.version)),
+                )
+                .child(
+                    div()
+                        .p(px(12.))
+                        .rounded(px(10.))
+                        .bg(p.bg)
+                        .child(markdown(p, &r.notes)),
+                ),
+            UpdateState::Downloading { done, total } => {
+                let f = if *total > 0 {
+                    *done as f32 / *total as f32
+                } else {
+                    0.0
+                };
+                updates
+                    .child(progress_bar(p, f, p.accent))
+                    .child(widgets::mono(
+                        p,
+                        format!("{} / {}", human_size(*done), human_size(*total)),
+                    ))
             }
-            let job = app.job_running();
-            let mut check = false;
-            let mut update = false;
-            ui.horizontal(|ui| {
-                check = widgets::secondary_button(ui, &p, Some(Icon::Refresh), "Check for updates", !app.updater.busy()).clicked();
-                if let Some(r) = app.updater.available() {
-                    let label = format!("Update to v{}", r.version);
-                    let resp = widgets::primary_button(ui, &p, Some(Icon::Download), &label, !job);
-                    update = resp.clicked();
-                    if job {
-                        resp.on_hover_text("Finish or stop the current job first.");
-                    }
-                }
-            });
-            if job && app.updater.available().is_some() {
-                ui.label(RichText::new("Finish or stop the current job first.").color(p.warning));
-            }
-            match &app.updater.state {
-                UpdateState::Idle => {
-                    ui.label(widgets::muted(&p, "Not checked yet."));
-                }
-                UpdateState::Checking => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(widgets::muted(&p, "Checking…"));
-                    });
-                }
-                UpdateState::UpToDate => {
-                    ui.label(RichText::new("You have the latest version.").color(p.success));
-                }
-                UpdateState::Available(r) => {
-                    ui.label(RichText::new(format!("Version {} is available.", r.version)).color(p.accent));
-                    ui.add_space(6.0);
-                    egui::Frame::new()
-                        .fill(p.bg)
-                        .corner_radius(theme::CONTROL_RADIUS)
-                        .inner_margin(egui::Margin::same(12))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            markdown(ui, &p, &r.notes);
-                        });
-                }
-                UpdateState::Downloading { done, total } => {
-                    let f = if *total > 0 { *done as f32 / *total as f32 } else { 0.0 };
-                    ui.add(egui::ProgressBar::new(f).show_percentage().animate(true));
-                    ui.label(widgets::mono(&p, format!("{} / {}", human_size(*done), human_size(*total))));
-                }
-                UpdateState::Verifying => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(widgets::muted(&p, "Verifying SHA-256…"));
-                    });
-                }
-                UpdateState::Applying => {
-                    ui.label(widgets::muted(&p, "Installing the update; the app will restart."));
-                }
-                UpdateState::Error(e) => {
-                    widgets::banner(ui, &p, p.danger, Icon::Alert, e);
-                }
-            }
-            if check {
-                app.updater.check_now();
-            }
-            if update && !job {
-                app.updater.start_update();
-            }
-        });
-        ui.add_space(theme::SPACE);
-        widgets::card(&p).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            widgets::section_title(ui, &p, "Safety and privacy");
-            for line in [
-                "The source disk is opened read-only. Nothing is ever written to it.",
-                "Recovered files must go to a different physical disk; the app enforces this.",
-                "The disk is locked during a scan so the system can't reuse freed space.",
-                "No telemetry. The network is used only to check for updates.",
-            ] {
-                ui.horizontal(|ui| {
-                    widgets::icons::icon(ui, Icon::Check, 14.0, p.success);
-                    ui.label(RichText::new(line).color(p.text));
-                });
-            }
-            if cfg!(target_os = "macos") {
-                ui.add_space(6.0);
-                ui.label(widgets::small_muted(&p, "macOS: give the app Full Disk Access (System Settings → Privacy & Security) to read external disks. Internal sealed system volumes on Apple Silicon can't be read raw; external disks and images work."));
-            }
-        });
-    });
+            UpdateState::Verifying => updates.child(widgets::muted(p, "Verifying SHA-256…")),
+            UpdateState::Applying => updates.child(widgets::muted(
+                p,
+                "Installing the update; the app will restart.",
+            )),
+            UpdateState::Error(e) => updates.child(banner(p, p.danger, Icon::Alert, e.clone())),
+        };
+    }
+
+    let mut safety = card(p).child(section_title(p, "Safety and privacy"));
+    for line in [
+        "The source disk is opened read-only. Nothing is ever written to it.",
+        "Recovered files must go to a different physical disk; the app enforces this.",
+        "The disk is locked during a scan so the system can't reuse freed space.",
+        "No telemetry. The network is used only to check for updates.",
+    ] {
+        safety = safety.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(icon(Icon::Check, 14., p.success))
+                .child(line),
+        );
+    }
+    if cfg!(target_os = "macos") {
+        safety = safety.child(small(p, "macOS: give the app Full Disk Access (System Settings → Privacy & Security) to read external disks. Internal sealed system volumes on Apple Silicon can't be read raw; external disks and images work."));
+    }
+    let keys = [
+        ("Ctrl+O", "open a disk image"),
+        ("F5", "refresh disks"),
+        ("Ctrl+F", "search results"),
+        ("Ctrl+A", "select all shown"),
+        ("Space", "select the focused file"),
+        ("↑ ↓ / PgUp PgDn", "move through results"),
+        ("Ctrl+R", "recover selected"),
+        ("Esc", "close a dialog"),
+    ];
+    let mut shortcuts = card(p).child(section_title(p, "Keyboard"));
+    for (k, v) in keys {
+        shortcuts = shortcuts.child(
+            div()
+                .flex()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .w(px(150.))
+                        .font_family(MONO)
+                        .text_size(px(12.5))
+                        .child(k),
+                )
+                .child(small(p, v)),
+        );
+    }
+
+    let content = div()
+        .flex()
+        .flex_col()
+        .gap(px(18.))
+        .child(top_bar(p, "About", TAGLINE, div()))
+        .child(identity)
+        .child(updates)
+        .child(safety)
+        .child(shortcuts);
+    page(app, "about", 1000., content)
 }

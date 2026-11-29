@@ -1,17 +1,15 @@
-//! `eframe::App`: global state, screen router, sidebar shell, dialogs and job polling.
+//! Global state, the screen router and job polling. The window draws in `shell.rs` and `screens/`;
+//! everything slow runs on workers and reports through channels, polled by a short timer while a job runs (and
+//! once a second otherwise), and the view redraws only when something changed.
 
-use crate::branding::{self, MADE_BY, VERSION};
 use crate::install::StartupOffer;
 use crate::preview::PreviewManager;
 use crate::screens;
-use crate::settings::{Settings, ThemePref, WindowGeom};
-use crate::theme::{self, Palette};
+use crate::settings::{Settings, ThemePref};
+use crate::theme::Palette;
 use crate::updater::{UpdateState, Updater};
-use crate::widgets::{self, icons::Icon, toast::Toasts};
+use crate::widgets::{Field, Toasts};
 use crossbeam_channel::{unbounded, Receiver};
-use eframe::egui::{
-    self, Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2,
-};
 use ffr_core::carve::Confidence;
 use ffr_core::device::{DeviceId, DeviceInfo, DeviceKind};
 use ffr_core::error::ScanError;
@@ -22,6 +20,7 @@ use ffr_core::scan::{
     Phase, ScanEvent, ScanHandle, ScanMode, ScanOptions, Session, SourceSpec, Summary,
 };
 use ffr_core::JobHandle;
+use gpui::{Context, FocusHandle, ScrollHandle, UniformListScrollHandle, Window, WindowAppearance};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -170,8 +169,6 @@ pub struct ResultsState {
     /// (ext, category, count, bytes) over all hits.
     pub ext_counts: Vec<(String, Category, usize, u64)>,
     pub cat_counts: [(usize, u64); 6],
-    pub focus_search: bool,
-    pub scroll_to: Option<usize>,
 }
 
 impl Default for ResultsState {
@@ -196,8 +193,6 @@ impl Default for ResultsState {
             focus: None,
             ext_counts: Vec::new(),
             cat_counts: [(0, 0); 6],
-            focus_search: false,
-            scroll_to: None,
         }
     }
 }
@@ -278,6 +273,11 @@ impl RecoverState {
         self.job.is_some()
     }
 
+    /// The destination checks are running.
+    pub fn checking(&self) -> bool {
+        self.check_rx.is_some()
+    }
+
     /// Re-run destination checks on a worker when the destination or selection changes.
     pub fn ensure_check(
         &mut self,
@@ -341,7 +341,6 @@ pub struct ImagingState {
 pub struct FfrApp {
     pub p: Palette,
     pub settings: Settings,
-    dark_applied: Option<bool>,
     pub screen: Screen,
     pub toasts: Toasts,
     pub devices: Devices,
@@ -362,28 +361,53 @@ pub struct FfrApp {
     pending_start: Option<(Receiver<Option<Session>>, bool, bool)>,
     session_io: Option<Receiver<Result<Session, String>>>,
     save_io: Option<Receiver<Result<(), String>>>,
-    last_frame: Instant,
-    geom_changed: Option<Instant>,
     pub category_totals: [(u64, u64); 6],
     /// Folder typed into the install dialog (Linux/macOS).
-    install_dir_edit: String,
-    install_error: Option<String>,
+    pub install_dir: Field,
+    pub install_error: Option<String>,
+    pub search: Field,
+    pub root_focus: FocusHandle,
+    pub table_scroll: UniformListScrollHandle,
+    pub page_scroll: ScrollHandle,
+    /// Something changed since the last draw (the tick redraws only then).
+    pub dirty: bool,
+    /// The window should close (install, update): done by the view on its next draw.
+    pub close_requested: bool,
+    _tasks: Vec<gpui::Task<()>>,
 }
 
 impl FfrApp {
     pub fn new(
-        cc: &eframe::CreationContext<'_>,
         settings: Settings,
         startup: StartupOffer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Self {
-        egui_extras::install_image_loaders(&cc.egui_ctx);
-        theme::install_fonts(&cc.egui_ctx);
-        crate::platform_window::set_window_icons(cc);
+        let root_focus = cx.focus_handle();
+        window.focus(&root_focus);
+        cx.observe_window_appearance(window, |app, window, cx| {
+            app.apply_theme(window.appearance());
+            cx.notify();
+        })
+        .detach();
+        // Job polling: every 100 ms while something runs, every second otherwise (device hot-plug on the
+        // Source screen every 3 s). A tick redraws only when something changed.
+        let ticker = cx.spawn(async move |this, cx| loop {
+            let Ok(busy) = this.update(cx, |app, cx| app.tick(cx)) else {
+                break;
+            };
+            cx.background_executor()
+                .timer(Duration::from_millis(if busy { 100 } else { 1000 }))
+                .await;
+        });
+        let install_dir = match &startup {
+            StartupOffer::Install { suggested } => suggested.display().to_string(),
+            _ => String::new(),
+        };
         let mut app = Self {
             p: Palette::dark(),
             scan_mode: settings.default_mode,
             settings,
-            dark_applied: None,
             screen: Screen::Source,
             toasts: Toasts::default(),
             devices: Devices::default(),
@@ -403,41 +427,46 @@ impl FfrApp {
             pending_start: None,
             session_io: None,
             save_io: None,
-            last_frame: Instant::now(),
-            geom_changed: None,
             category_totals: [(0, 0); 6],
-            install_dir_edit: match &startup {
-                StartupOffer::Install { suggested } => suggested.display().to_string(),
-                _ => String::new(),
-            },
+            install_dir: Field::new(cx, install_dir, "Folder"),
             install_error: None,
+            search: Field::new(cx, String::new(), "Search name, type or 0xOffset"),
+            root_focus,
+            table_scroll: UniformListScrollHandle::new(),
+            page_scroll: ScrollHandle::new(),
+            dirty: true,
+            close_requested: false,
+            _tasks: vec![ticker],
         };
+        app.apply_theme(window.appearance());
         app.preset_label = screens::settings::preset_name(&app.settings.enabled_formats);
         if startup != StartupOffer::None {
             app.dialog = Some(Dialog::Install(startup));
         }
         app.devices.refresh();
+        // (development aid for screenshots: FFR_START_SCREEN=settings|about)
+        match std::env::var("FFR_START_SCREEN").as_deref() {
+            Ok("settings") => app.screen = Screen::Settings,
+            Ok("about") => app.screen = Screen::About,
+            _ => {}
+        }
         app
     }
 
-    fn apply_theme(&mut self, ctx: &egui::Context) {
+    pub fn apply_theme(&mut self, system: WindowAppearance) {
         let dark = match self.settings.theme {
             ThemePref::Dark => true,
             ThemePref::Light => false,
-            ThemePref::System => ctx
-                .system_theme()
-                .map(|t| t == egui::Theme::Dark)
-                .unwrap_or(true),
+            ThemePref::System => matches!(
+                system,
+                WindowAppearance::Dark | WindowAppearance::VibrantDark
+            ),
         };
-        if self.dark_applied != Some(dark) {
-            self.p = if dark {
-                Palette::dark()
-            } else {
-                Palette::light()
-            };
-            theme::apply(ctx, &self.p);
-            self.dark_applied = Some(dark);
-        }
+        self.p = if dark {
+            Palette::dark()
+        } else {
+            Palette::light()
+        };
     }
 
     pub fn job_running(&self) -> bool {
@@ -943,541 +972,118 @@ impl FfrApp {
         }
     }
 
-    // ------------------------------------------------------------ shell
+    // ------------------------------------------------------------ the tick
 
-    fn sidebar(&mut self, ctx: &egui::Context) {
-        let p = self.p;
-        // A floating glass panel, like Hyve's sidebar.
-        egui::SidePanel::left("sidebar")
-            .exact_width(theme::SIDEBAR_WIDTH)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new())
-            .show(ctx, |ui| {
-                let gap = theme::WINDOW_GAP;
-                let panel = egui::Rect::from_min_max(
-                    ui.max_rect().min + Vec2::splat(gap),
-                    ui.max_rect().max - Vec2::new(0.0, gap),
-                );
-                // Windows 11's navigation pane: flat on the window background, no card around it.
-                ui.scope_builder(egui::UiBuilder::new().max_rect(panel.shrink(12.0)), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::Image::from_bytes("bytes://ffr-icon-256.png", branding::ICON_256)
-                                .fit_to_exact_size(Vec2::splat(34.0)),
-                        );
-                        ui.vertical(|ui| {
-                            ui.add_space(1.0);
-                            ui.label(
-                                RichText::new("Fast File")
-                                    .font(theme::semibold(14.0))
-                                    .color(p.text),
-                            );
-                            ui.label(
-                                RichText::new("Recovery")
-                                    .font(theme::semibold(14.0))
-                                    .color(p.accent),
-                            );
-                        });
-                    });
-                    ui.add_space(16.0);
-                    sidebar_divider(ui, &p);
-                    ui.add_space(12.0);
-                    sidebar_label(ui, &p, "RECOVERY");
-                    ui.add_space(4.0);
-                    let has_scan = self.scan.is_some() || self.session.is_some();
-                    let has_hits = self.session.as_ref().is_some_and(|s| !s.hits.is_empty());
-                    let steps = [
-                        (Screen::Source, "Source", Icon::HardDrive, true, has_scan),
-                        (
-                            Screen::Scan,
-                            "Scan",
-                            Icon::Scan,
-                            self.scan.is_some(),
-                            self.scan.as_ref().is_some_and(|s| s.done.is_some()),
-                        ),
-                        (
-                            Screen::Results,
-                            "Results",
-                            Icon::List,
-                            has_hits || self.scan.is_some(),
-                            self.results.sel_count > 0,
-                        ),
-                        (
-                            Screen::Recover,
-                            "Recover",
-                            Icon::Recover,
-                            self.results.sel_count > 0 || self.recover.summary.is_some(),
-                            self.recover.summary.is_some(),
-                        ),
-                    ];
-                    for (i, (screen, label, icon, reachable, done)) in steps.into_iter().enumerate()
-                    {
-                        if self.nav_item(
-                            ui,
-                            screen,
-                            &format!("{}", i + 1),
-                            label,
-                            icon,
-                            reachable,
-                            done,
-                        ) {
-                            self.screen = screen;
-                        }
-                        if i < 3 {
-                            let (r, _) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), 8.0),
-                                Sense::hover(),
-                            );
-                            // The connector turns green once the step above it is done.
-                            let line = if done {
-                                Palette::soft(p.success, 150)
-                            } else {
-                                p.border
-                            };
-                            ui.painter().line_segment(
-                                [
-                                    egui::pos2(r.left() + 19.0, r.top() - 1.0),
-                                    egui::pos2(r.left() + 19.0, r.bottom() + 1.0),
-                                ],
-                                Stroke::new(2.0_f32, line),
-                            );
-                        }
-                    }
-                    ui.add_space(16.0);
-                    sidebar_divider(ui, &p);
-                    ui.add_space(12.0);
-                    sidebar_label(ui, &p, "APP");
-                    ui.add_space(4.0);
-                    if self.nav_item(
-                        ui,
-                        Screen::Settings,
-                        "",
-                        "Settings",
-                        Icon::Settings,
-                        true,
-                        false,
-                    ) {
-                        self.screen = Screen::Settings;
-                    }
-                    if self.nav_item(ui, Screen::About, "", "About", Icon::Info, true, false) {
-                        self.screen = Screen::About;
-                    }
-                    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            ui.label(widgets::small_muted(&p, MADE_BY));
-                            ui.label(
-                                RichText::new(format!("v{VERSION}"))
-                                    .font(theme::mono(11.0))
-                                    .color(p.muted),
-                            );
-                        });
-                        ui.add_space(6.0);
-                        sidebar_divider(ui, &p);
-                        ui.add_space(4.0);
-                        if let Some(r) = self.updater.available().cloned() {
-                            ui.add_space(4.0);
-                            let text = format!("Update to v{}", r.version);
-                            let resp = Frame::new()
-                                .fill(Palette::soft(p.accent, 40))
-                                .stroke(Stroke::new(1.0_f32, p.accent))
-                                .corner_radius(CornerRadius::same(12))
-                                .inner_margin(Margin::symmetric(10, 4))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        widgets::icons::icon(ui, Icon::Download, 14.0, p.accent);
-                                        ui.label(RichText::new(text).color(p.accent).size(12.0));
-                                    });
-                                })
-                                .response
-                                .interact(Sense::click())
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if resp.clicked() {
-                                self.screen = Screen::About;
-                            }
-                        }
-                    });
-                });
-            });
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn nav_item(
-        &self,
-        ui: &mut egui::Ui,
-        screen: Screen,
-        number: &str,
-        label: &str,
-        icon: Icon,
-        reachable: bool,
-        done: bool,
-    ) -> bool {
-        let p = &self.p;
-        let active = self.screen == screen;
-        let (rect, resp) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width(), 38.0),
-            if reachable {
-                Sense::click()
-            } else {
-                Sense::hover()
-            },
-        );
-        let h = ui
-            .ctx()
-            .animate_bool_with_time(resp.id, resp.hovered() && reachable, theme::ANIM);
-        let a = ui
-            .ctx()
-            .animate_bool_with_time(resp.id.with("a"), active, theme::ANIM);
-        // Windows 11's nav item: a faint layer on hover; the current page also gets the accent pill.
-        ui.painter().rect_filled(
-            rect,
-            CornerRadius::same(theme::CONTROL_RADIUS),
-            Palette::soft(p.text, (h * (1.0 - a) * 11.0) as u8),
-        );
-        if a > 0.0 {
-            theme::paint_active_pill(ui.painter(), rect, p, a);
+    /// Poll every job; redraw when something changed. Returns whether to poll again soon.
+    fn tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let before = self.state_key();
+        self.devices.poll();
+        self.poll_scan();
+        self.poll_sessions();
+        self.poll_recover();
+        self.poll_imaging();
+        if self.preview.poll() {
+            self.dirty = true;
         }
-        let fg = if !reachable {
-            Palette::mix(p.muted, p.surface, 0.45)
-        } else if active {
-            p.text
-        } else {
-            Palette::mix(p.muted, p.text, h)
-        };
-        let c = egui::pos2(rect.left() + 19.0, rect.center().y);
-        if number.is_empty() {
-            widgets::icons::paint(
-                ui,
-                egui::Rect::from_center_size(c, Vec2::splat(17.0)),
-                icon,
-                fg,
-            );
-        } else {
-            let circle_fill = if done {
-                p.success
-            } else if active {
-                p.accent
-            } else {
-                p.raised
-            };
-            ui.painter().circle_filled(c, 11.0, circle_fill);
-            if !done && !active {
-                ui.painter()
-                    .circle_stroke(c, 11.0, Stroke::new(1.0_f32, p.border));
-            }
-            if done {
-                widgets::icons::paint(
-                    ui,
-                    egui::Rect::from_center_size(c, Vec2::splat(13.0)),
-                    Icon::Check,
-                    p.on_accent,
-                );
-            } else {
-                ui.painter().text(
-                    c,
-                    egui::Align2::CENTER_CENTER,
-                    number,
-                    theme::semibold(12.0),
-                    if active { p.on_accent } else { fg },
-                );
-            }
+        if self.toasts.expire() {
+            self.dirty = true;
         }
-        ui.painter().text(
-            egui::pos2(rect.left() + 40.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            theme::semibold(13.5),
-            fg,
-        );
-        let resp = if reachable {
-            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        } else {
-            resp.on_hover_text("Not available yet")
-        };
-        resp.clicked() && reachable
-    }
-
-    fn dialogs(&mut self, ctx: &egui::Context) {
-        let Some(dialog) = self.dialog.take() else {
-            return;
-        };
-        let p = self.p;
-        let mut keep = true;
-        let modal = egui::Modal::new(egui::Id::new("dialog"))
-            .frame(widgets::raised_card(&p).inner_margin(Margin::same(22)));
-        let resp = modal.show(ctx, |ui| {
-            ui.set_max_width(460.0);
-            match &dialog {
-                Dialog::LockFailed(vols) => {
-                    widgets::section_title(ui, &p, "Couldn't lock the disk");
-                    ui.label(widgets::muted(&p, "These volumes are in use by other programs:"));
-                    for v in vols {
-                        ui.label(widgets::mono(&p, format!("  • {v}")));
+        self.updater.tick(self.settings.auto_update);
+        if self.updater.poll() {
+            if self.job_running() {
+                self.updater.state =
+                    UpdateState::Error("Finish or stop the current job first.".into());
+            } else {
+                match self.updater.apply() {
+                    Ok(()) => {
+                        self.settings.save_now();
+                        self.close_requested = true;
                     }
-                    ui.label(widgets::muted(&p, "Close programs that use them and retry, or continue without locking (the system may write to the disk)."));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if widgets::primary_button(ui, &p, Some(Icon::Refresh), "Retry", true).clicked() {
-                            keep = false;
-                            self.request_scan(false, true);
-                        }
-                        if widgets::secondary_button(ui, &p, Some(Icon::Unlock), "Continue unlocked", true).clicked() {
-                            keep = false;
-                            self.request_scan(true, true);
-                        }
-                        if widgets::secondary_button(ui, &p, None, "Cancel", true).clicked() {
-                            keep = false;
-                        }
-                    });
-                }
-                Dialog::ConfirmUnmount(mounts) => {
-                    widgets::section_title(ui, &p, "Unmount the disk?");
-                    ui.label(widgets::muted(&p, "Locking unmounts these so nothing can write to the disk while it is scanned:"));
-                    for m in mounts {
-                        ui.label(widgets::mono(&p, format!("  • {m}")));
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if widgets::primary_button(ui, &p, Some(Icon::Lock), "Unmount and scan", true).clicked() {
-                            keep = false;
-                            self.request_scan(false, true);
-                        }
-                        if widgets::secondary_button(ui, &p, Some(Icon::Unlock), "Scan without locking", true).clicked() {
-                            keep = false;
-                            self.request_scan(true, true);
-                        }
-                        if widgets::secondary_button(ui, &p, None, "Cancel", true).clicked() {
-                            keep = false;
-                        }
-                    });
-                }
-                Dialog::Install(offer) => {
-                    let offer = offer.clone();
-                    let (title, text, action) = match &offer {
-                        StartupOffer::UpdateInstalled { root, installed } => (
-                            "Update the installed copy?",
-                            format!(
-                                "{} is installed in {}. This file is version {VERSION}. Your settings and saved scans stay where they are.",
-                                installed
-                                    .as_deref()
-                                    .map(|v| format!("Version {v}"))
-                                    .unwrap_or_else(|| "An older version".into()),
-                                root.display()
-                            ),
-                            "Update installed copy",
-                        ),
-                        _ => (
-                            "Install Fast File Recovery?",
-                            "Choose a folder. The app and everything it saves (settings, saved scans, logs) go there, and updates keep using it. Nothing is installed system-wide.".to_string(),
-                            "Install",
-                        ),
-                    };
-                    widgets::section_title(ui, &p, title);
-                    ui.label(widgets::muted(&p, text));
-                    if matches!(offer, StartupOffer::Install { .. }) {
-                        ui.add_space(8.0);
-                        ui.label(widgets::small_muted(&p, "Install folder"));
-                        let edit = egui::TextEdit::singleline(&mut self.install_dir_edit)
-                            .desired_width(f32::INFINITY);
-                        if ui.add(edit).changed() {
-                            self.install_error = None;
-                        }
-                        let extras = if cfg!(target_os = "macos") {
-                            "Creates Fast File Recovery.app in this folder."
-                        } else {
-                            "Also adds an app-menu entry and the fast-file-recovery command."
-                        };
-                        ui.label(widgets::small_muted(&p, extras));
-                    }
-                    if let Some(err) = &self.install_error {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(err).color(p.danger));
-                    }
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if widgets::primary_button(ui, &p, Some(Icon::Download), action, true).clicked() {
-                            let result = match &offer {
-                                StartupOffer::UpdateInstalled { root, .. } => {
-                                    crate::install::install_and_relaunch(root)
-                                }
-                                _ => crate::install::parse_install_dir(&self.install_dir_edit)
-                                    .and_then(|dir| crate::install::install_and_relaunch(&dir)),
-                            };
-                            match result {
-                                Ok(()) => {
-                                    keep = false;
-                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                                }
-                                Err(e) => self.install_error = Some(e),
-                            }
-                        }
-                        if widgets::secondary_button(ui, &p, None, "Just run it", true).clicked() {
-                            keep = false;
-                        }
-                    });
-                }
-                Dialog::Resume {
-                    session: s,
-                    unlocked,
-                    unmount,
-                } => {
-                    let (unlocked, unmount) = (*unlocked, *unmount);
-                    widgets::section_title(ui, &p, "Resume the previous scan?");
-                    let pct = if s.source.device.size > 0 {
-                        s.bytes_scanned() as f64 / s.source.device.size as f64 * 100.0
-                    } else {
-                        0.0
-                    };
-                    ui.label(widgets::muted(&p, format!(
-                        "A scan of this disk stopped at {pct:.0}% with {} files found. Continue where it stopped, or start over.",
-                        s.hits.len()
-                    )));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if widgets::primary_button(ui, &p, Some(Icon::Play), "Resume", true).clicked() {
-                            keep = false;
-                            self.start_scan_now(Some((**s).clone()), unlocked, unmount);
-                        }
-                        if widgets::secondary_button(ui, &p, Some(Icon::Refresh), "Start over", true).clicked() {
-                            keep = false;
-                            self.start_scan_now(None, unlocked, unmount);
-                        }
-                    });
-                }
-                Dialog::Imaging => {
-                    widgets::section_title(ui, &p, "Creating disk image");
-                    if let Some(img) = &self.imaging {
-                        ui.label(widgets::muted(&p, img.dest.display().to_string()));
-                        let f = if img.total > 0 { img.done as f32 / img.total as f32 } else { 0.0 };
-                        ui.add(egui::ProgressBar::new(f).show_percentage().animate(img.finished.is_none()));
-                        ui.label(widgets::mono(&p, format!(
-                            "{} / {} · {}/s{}",
-                            ffr_core::util::human_size(img.done),
-                            ffr_core::util::human_size(img.total),
-                            ffr_core::util::human_size(img.bps as u64),
-                            if img.bad > 0 { format!(" · {} unreadable", ffr_core::util::human_size(img.bad)) } else { String::new() }
-                        )));
-                        ui.add_space(8.0);
-                        match &img.finished {
-                            None => {
-                                if widgets::danger_button(ui, &p, Some(Icon::Stop), "Cancel", true).clicked() {
-                                    img.handle.cancel();
-                                }
-                            }
-                            Some(Ok(path)) => {
-                                let path = path.clone();
-                                ui.horizontal(|ui| {
-                                    if widgets::primary_button(ui, &p, Some(Icon::Scan), "Scan this image", true).clicked() {
-                                        keep = false;
-                                        match ffr_core::device::image_device(&path) {
-                                            Ok(d) => {
-                                                self.selected = Some((d.id.clone(), None));
-                                                self.devices.images.push(d);
-                                                self.screen = Screen::Source;
-                                            }
-                                            Err(e) => self.toasts.error(e.to_string()),
-                                        }
-                                    }
-                                    if widgets::secondary_button(ui, &p, None, "Close", true).clicked() {
-                                        keep = false;
-                                    }
-                                });
-                            }
-                            Some(Err(e)) => {
-                                widgets::banner(ui, &p, p.danger, Icon::Alert, e);
-                                if widgets::secondary_button(ui, &p, None, "Close", true).clicked() {
-                                    keep = false;
-                                }
-                            }
-                        }
-                    }
+                    Err(e) => self.toasts.error(e),
                 }
             }
-        });
-        let busy_imaging = matches!(dialog, Dialog::Imaging)
-            && self.imaging.as_ref().is_some_and(|i| i.finished.is_none());
-        if resp.should_close() && !busy_imaging {
-            keep = false;
+            self.dirty = true;
         }
-        if keep && self.dialog.is_none() {
-            self.dialog = Some(dialog);
-        }
-    }
-
-    fn keyboard(&mut self, ctx: &egui::Context) {
-        let (open, f5, find, recover) = ctx.input(|i| {
-            (
-                i.modifiers.command && i.key_pressed(egui::Key::O),
-                i.key_pressed(egui::Key::F5),
-                i.modifiers.command && i.key_pressed(egui::Key::F),
-                i.modifiers.command && i.key_pressed(egui::Key::R),
-            )
-        });
-        if self.dialog.is_some() {
-            return;
-        }
-        if open {
-            self.open_image();
-        }
-        if f5 {
+        if self.screen == Screen::Source
+            && self
+                .devices
+                .last
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(3))
+            && !self.job_running()
+        {
             self.devices.refresh();
         }
-        if find && self.session.is_some() {
-            self.screen = Screen::Results;
-            self.results.focus_search = true;
-        }
-        if recover && self.results.sel_count > 0 {
-            self.screen = Screen::Recover;
-        }
-    }
-
-    fn remember_window(&mut self, ctx: &egui::Context) {
-        let (outer, inner) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().inner_rect));
-        if let (Some(o), Some(i)) = (outer, inner) {
-            let g = WindowGeom {
-                x: o.min.x,
-                y: o.min.y,
-                w: i.width(),
-                h: i.height(),
-            };
-            if self.settings.window != Some(g) {
-                self.settings.window = Some(g);
-                self.geom_changed = Some(Instant::now());
+        if let Some(s) = &mut self.scan {
+            let target = s.fraction();
+            if (s.smooth - target).abs() > 0.0005 {
+                crate::widgets::lerp_towards(&mut s.smooth, target, 0.1);
+                self.dirty = true;
             }
         }
-        if self
-            .geom_changed
-            .is_some_and(|t| t.elapsed() > Duration::from_secs(1))
-        {
-            self.geom_changed = None;
-            self.settings.save_async();
-        }
-        if ctx.input(|i| i.viewport().close_requested()) {
-            self.settings.save_now();
-            if let Some(s) = &self.scan {
-                s.handle.cancel();
+        if self.results.dirty && self.screen == Screen::Results {
+            // (while a scan runs, the list is rebuilt at most twice a second)
+            let running = self.scan.as_ref().is_some_and(|s| s.running());
+            if !running || self.results.last_build.elapsed() > Duration::from_millis(500) {
+                if let Some(s) = &self.session {
+                    screens::results::rebuild(&mut self.results, s);
+                }
+                self.dirty = true;
             }
         }
+        if before != self.state_key() || self.dirty || self.close_requested {
+            self.dirty = false;
+            cx.notify();
+        }
+        self.job_running()
+            || self.updater.busy()
+            || self.devices.refreshing()
+            || self.pending_start.is_some()
+            || self.session_io.is_some()
+            || self.save_io.is_some()
+            || self.preview.busy()
+            || (self.results.dirty && self.screen == Screen::Results)
+            || self.recover.checking()
     }
-}
 
-fn sidebar_divider(ui: &mut egui::Ui, p: &Palette) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
-    ui.painter()
-        .hline(r.x_range(), r.center().y, Stroke::new(1.0_f32, p.divider()));
-}
+    /// A cheap fingerprint of what the polls can change (redraw when it moves).
+    fn state_key(&self) -> [u64; 7] {
+        [
+            (self.devices.list.len() + self.devices.images.len() * 1000) as u64,
+            self.devices.refreshing() as u64,
+            self.toasts.list.len() as u64,
+            self.scan
+                .as_ref()
+                .map(|s| s.bytes_done ^ ((s.done.is_some() as u64) << 63))
+                .unwrap_or(0)
+                ^ self.recover.bytes_done
+                ^ self.imaging.as_ref().map(|i| i.done).unwrap_or(0),
+            self.session
+                .as_ref()
+                .map(|s| s.hits.len() as u64)
+                .unwrap_or(0),
+            self.dialog.is_some() as u64,
+            self.recover.check.is_some() as u64 | ((self.recover.running() as u64) << 1),
+        ]
+    }
 
-fn sidebar_label(ui: &mut egui::Ui, p: &Palette, text: &str) {
-    ui.horizontal(|ui| {
-        ui.add_space(8.0);
-        ui.label(
-            RichText::new(text)
-                .font(theme::semibold(10.5))
-                .color(Palette::mix(p.muted, p.surface, 0.15))
-                .extra_letter_spacing(1.2),
-        );
-    });
+    /// Save the window's place and size with the settings, and stop a scan (on close).
+    pub fn remember_window(&mut self, window: &Window) {
+        let b = match window.window_bounds() {
+            gpui::WindowBounds::Windowed(b)
+            | gpui::WindowBounds::Maximized(b)
+            | gpui::WindowBounds::Fullscreen(b) => b,
+        };
+        self.settings.window = Some(crate::settings::WindowGeom {
+            x: b.origin.x.into(),
+            y: b.origin.y.into(),
+            w: b.size.width.into(),
+            h: b.size.height.into(),
+        });
+        self.settings.save_now();
+        if let Some(s) = &self.scan {
+            s.handle.cancel();
+        }
+    }
 }
 
 /// Newest unfinished checkpoint for this device and range.
@@ -1505,92 +1111,6 @@ fn find_resumable(
         }
     }
     None
-}
-
-impl eframe::App for FfrApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let dt = self.last_frame.elapsed().as_secs_f32().min(0.2);
-        self.last_frame = Instant::now();
-        self.apply_theme(ctx);
-        self.devices.poll();
-        self.poll_scan();
-        self.poll_sessions();
-        self.poll_recover();
-        self.poll_imaging();
-        self.preview.poll(ctx);
-        self.updater.tick(self.settings.auto_update);
-        if self.updater.poll() {
-            if self.job_running() {
-                self.updater.state =
-                    UpdateState::Error("Finish or stop the current job first.".into());
-            } else {
-                match self.updater.apply() {
-                    Ok(()) => {
-                        self.settings.save_now();
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                    Err(e) => self.toasts.error(e),
-                }
-            }
-        }
-        if self.screen == Screen::Source
-            && self
-                .devices
-                .last
-                .is_none_or(|t| t.elapsed() > Duration::from_secs(3))
-            && !self.job_running()
-        {
-            self.devices.refresh();
-        }
-        if let Some(s) = &mut self.scan {
-            let target = s.fraction();
-            widgets::lerp_towards(&mut s.smooth, target, dt);
-        }
-        self.keyboard(ctx);
-        self.remember_window(ctx);
-
-        let p = self.p;
-        theme::paint_backdrop(ctx, &p);
-        self.sidebar(ctx);
-        egui::CentralPanel::default()
-            .frame(Frame::new().inner_margin(Margin {
-                left: 26,
-                right: 26,
-                top: 22,
-                bottom: 18,
-            }))
-            .show(ctx, |ui| match self.screen {
-                Screen::Source => widgets::centered(ui, 1400.0, |ui| screens::source::ui(self, ui)),
-                Screen::Scan => widgets::centered(ui, 1400.0, |ui| screens::scan::ui(self, ui)),
-                // The results table uses all the room it gets.
-                Screen::Results => screens::results::ui(self, ui),
-                Screen::Recover => {
-                    widgets::centered(ui, 1400.0, |ui| screens::recover::ui(self, ui))
-                }
-                Screen::Settings => {
-                    widgets::centered(ui, 1200.0, |ui| screens::settings::ui(self, ui))
-                }
-                Screen::About => widgets::centered(ui, 1000.0, |ui| screens::about::ui(self, ui)),
-            });
-        self.dialogs(ctx);
-        self.toasts.show(ctx, &p);
-        if self.job_running()
-            || self.updater.busy()
-            || self.devices.refreshing()
-            || self.pending_start.is_some()
-            || self.session_io.is_some()
-            || self.save_io.is_some()
-        {
-            ctx.request_repaint_after(Duration::from_millis(100));
-        } else if self.screen == Screen::Source {
-            ctx.request_repaint_after(Duration::from_secs(1));
-        }
-        if let Some(s) = &self.scan {
-            if (s.smooth - s.fraction()).abs() > 0.001 {
-                ctx.request_repaint();
-            }
-        }
-    }
 }
 
 /// Open a folder or file in the system file manager.

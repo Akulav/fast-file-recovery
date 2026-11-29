@@ -1,7 +1,6 @@
 //! Async previews: thumbnails decoded off-thread (LRU of 200), text and hex of the first 4 KiB.
 
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use ffr_core::device::{open_reader, DeviceId, DeviceInfo, SourceHandle};
 use ffr_core::recover::read_prefix;
 use ffr_core::scan::{Hit, HitExtra, Session};
@@ -25,14 +24,15 @@ struct Req {
 struct Done {
     generation: u64,
     id: u32,
-    image: Option<ColorImage>,
+    /// A PNG thumbnail (at most 640 px).
+    image: Option<Vec<u8>>,
     text: Option<String>,
     hex: Vec<u8>,
     error: Option<String>,
 }
 
 pub struct Preview {
-    pub texture: Option<TextureHandle>,
+    pub image: Option<Arc<gpui::Image>>,
     pub text: Option<String>,
     pub hex: Vec<u8>,
     pub error: Option<String>,
@@ -49,7 +49,7 @@ pub struct PreviewManager {
 }
 
 /// Decode an image from disk bytes with tight limits; the bytes are untrusted.
-fn decode_image(bytes: &[u8]) -> Result<ColorImage, String> {
+fn decode_image(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(16_384);
     limits.max_image_height = Some(16_384);
@@ -63,8 +63,10 @@ fn decode_image(bytes: &[u8]) -> Result<ColorImage, String> {
         .map_err(|_| "decoder error".to_string())?
         .map_err(|e| e.to_string())?;
     let t = img.thumbnail(640, 640).to_rgba8();
-    let size = [t.width() as usize, t.height() as usize];
-    Ok(ColorImage::from_rgba_unmultiplied(size, &t))
+    let mut png = Vec::new();
+    t.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(png)
 }
 
 fn is_image(ext: &str) -> bool {
@@ -216,20 +218,21 @@ impl PreviewManager {
         });
     }
 
-    /// Turn finished decodes into textures (UI thread).
-    pub fn poll(&mut self, ctx: &egui::Context) {
+    /// Take finished decodes (UI thread). True when something new arrived.
+    pub fn poll(&mut self) -> bool {
+        let mut got = false;
         while let Ok(d) = self.rx.try_recv() {
             if d.generation != self.generation {
                 continue;
             }
             self.pending.remove(&d.id);
-            let texture = d.image.map(|img| {
-                ctx.load_texture(format!("preview-{}", d.id), img, TextureOptions::LINEAR)
-            });
+            let image = d
+                .image
+                .map(|png| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)));
             self.cache.insert(
                 d.id,
                 Preview {
-                    texture,
+                    image,
                     text: d.text,
                     hex: d.hex,
                     error: d.error,
@@ -241,7 +244,31 @@ impl PreviewManager {
                     self.cache.remove(&old);
                 }
             }
-            ctx.request_repaint();
+            got = true;
         }
+        got
+    }
+
+    /// Something is still being decoded.
+    pub fn busy(&self) -> bool {
+        !self.pending.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thumbnails_are_png_and_bounded() {
+        let mut big = image::RgbaImage::new(2000, 1000);
+        big.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+        let mut src = Vec::new();
+        big.write_to(&mut std::io::Cursor::new(&mut src), image::ImageFormat::Png)
+            .unwrap();
+        let png = decode_image(&src).unwrap();
+        let t = image::load_from_memory(&png).unwrap();
+        assert!(t.width() <= 640 && t.height() <= 640);
+        assert!(decode_image(b"not an image").is_err());
     }
 }

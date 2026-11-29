@@ -1,4 +1,4 @@
-//! The six screens. Each has `fn ui(app: &mut FfrApp, ui: &mut egui::Ui)`.
+//! The six screens. Each has `fn ui(app, window, cx) -> AnyElement`.
 
 pub mod about;
 pub mod recover;

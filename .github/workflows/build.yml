@@ -78,13 +78,17 @@ jobs:
 
   lint:
     name: Format & Clippy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Window system packages (GPUI)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype6-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-render0-dev pkg-config
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -121,27 +125,24 @@ jobs:
   linux:
     name: Linux x64
     needs: meta
-    runs-on: ubuntu-latest
+    # (GPUI links X11 / Wayland / xkbcommon / fontconfig: built natively on 22.04, so it needs glibc 2.35+)
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Linux GUI packages (tests)
+      - name: Window system packages (GPUI)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
-      - name: Install Zig (for an old-glibc build that runs on most distros)
-        run: |
-          pip install ziglang
-          cargo install cargo-zigbuild --locked
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype6-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-render0-dev pkg-config
       - name: Test
         run: |
           cargo test --workspace --locked
           cargo test -p ffr-core --release --locked -- --ignored
-      - name: Build (glibc 2.28+)
+      - name: Build
         run: |
-          cargo zigbuild --release --locked -p ffr-app --target x86_64-unknown-linux-gnu.2.28
-          cp target/x86_64-unknown-linux-gnu/release/fast-file-recovery fast-file-recovery-linux-x64
+          cargo build --release --locked -p ffr-app
+          cp target/release/fast-file-recovery fast-file-recovery-linux-x64
           chmod +x fast-file-recovery-linux-x64
       - uses: actions/upload-artifact@v4
         with:
@@ -206,7 +207,7 @@ jobs:
             echo "| System | Download | First start |"
             echo "| --- | --- | --- |"
             echo "| Windows 10/11 (x64) | [FastFileRecovery-setup.exe]($BASE/FastFileRecovery-setup.exe) | Asks where to install. Updates reuse that folder. |"
-            echo "| Linux x64 (glibc 2.28+) | [fast-file-recovery-linux-x64]($BASE/fast-file-recovery-linux-x64) | \`chmod +x\` it and run it. It asks where to install. |"
+            echo "| Linux x64 (glibc 2.35+) | [fast-file-recovery-linux-x64]($BASE/fast-file-recovery-linux-x64) | \`chmod +x\` it and run it. It asks where to install. |"
             echo "| macOS Apple Silicon | [fast-file-recovery-macos-arm64]($BASE/fast-file-recovery-macos-arm64) | \`chmod +x\`, then right-click → Open. It asks where to install. |"
             echo
             echo "The app and everything it saves (settings, saved scans, logs) live in the folder you choose."

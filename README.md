@@ -31,7 +31,7 @@ One file per system. The same file installs the app the first time and updates i
 | Platform | File | Notes |
 | :-- | :-- | :-- |
 | 🪟 **Windows 10 / 11** (x64) | [`FastFileRecovery-setup.exe`](https://github.com/Akulav/fast-file-recovery/releases/latest/download/FastFileRecovery-setup.exe) | Asks where to install. The app asks for administrator rights when it starts (raw disk access). |
-| 🐧 **Linux** (x64) | [`fast-file-recovery-linux-x64`](https://github.com/Akulav/fast-file-recovery/releases/latest/download/fast-file-recovery-linux-x64) | glibc 2.28+, X11 or Wayland |
+| 🐧 **Linux** (x64) | [`fast-file-recovery-linux-x64`](https://github.com/Akulav/fast-file-recovery/releases/latest/download/fast-file-recovery-linux-x64) | glibc 2.35+, X11 or Wayland |
 | 🍎 **macOS** (Apple Silicon) | [`fast-file-recovery-macos-arm64`](https://github.com/Akulav/fast-file-recovery/releases/latest/download/fast-file-recovery-macos-arm64) | macOS 12+ |
 
 Every release also ships `SHA256SUMS.txt` so you can verify your download.
@@ -225,9 +225,8 @@ On Windows, `run.bat` does it all (installing missing tools with winget): `run.b
 iscc /DAppVersion=0.1.3 /DSourceExe=%CD%\target\release\fast-file-recovery.exe installer\ffr.iss
 ```
 
-It writes `dist\FastFileRecovery-setup.exe`. For a Linux binary that runs on older distros:
-`pip install ziglang && cargo install cargo-zigbuild`, then
-`cargo zigbuild --release -p ffr-app --target x86_64-unknown-linux-gnu.2.28`.
+It writes `dist\FastFileRecovery-setup.exe`. On Linux the window (GPUI) needs the X11 / Wayland / xkbcommon / Vulkan /
+fontconfig development packages; `.github/workflows/build.yml` lists them.
 Build tasks are Rust too (`cargo xtask …`): `dist`, `icons`, `installer-images`, `samples`, `bump`, `release`, `check`.
 Debug builds never offer to install themselves (pass `--here` to a release build for the same).
 
@@ -265,7 +264,7 @@ installer/        Inno Setup script and wizard images
 
 ## 🙏 Credits
 
-UI icons following [Lucide](https://lucide.dev) (ISC). Segoe UI on Windows (the system's font); elsewhere Inter, plus JetBrains Mono everywhere (SIL OFL 1.1, see `assets/fonts`).
+The window is drawn with [GPUI](https://www.gpui.rs) by Zed Industries (Apache-2.0). UI icons following [Lucide](https://lucide.dev) (ISC). Segoe UI on Windows (the system's font); elsewhere Inter, plus JetBrains Mono everywhere (SIL OFL 1.1, see `assets/fonts`).
 
 ---
 

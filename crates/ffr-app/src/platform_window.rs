@@ -11,8 +11,8 @@ mod imp {
     };
 
     /// Send WM_SETICON with the 16 px and 32 px frames from the exe's icon resource (id 1).
-    pub fn set_window_icons(cc: &eframe::CreationContext<'_>) {
-        let Ok(handle) = cc.window_handle() else {
+    pub fn set_window_icons(window: &gpui::Window) {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
             return;
         };
         let RawWindowHandle::Win32(w) = handle.as_raw() else {
@@ -40,7 +40,7 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn set_window_icons(_cc: &eframe::CreationContext<'_>) {}
+    pub fn set_window_icons(_window: &gpui::Window) {}
     pub fn attach_console() {}
 }
 
