@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! <install folder>/
-//!   fast-file-recovery(.exe)   the program (macOS: Fast File Recovery.app)
+//!   fast-file-recovery(.exe)   the program
 //!   settings.toml              settings
 //!   sessions/                  saved and resumable scans
 //!   logs/                      daily log files (7 kept)
@@ -11,7 +11,7 @@
 //!   .ffr-install               marks the install folder (holds the installed version)
 //! ```
 //!
-//! `FFR_DATA_DIR` overrides the folder (testing). The elevated copy on Linux/macOS runs from the
+//! `FFR_DATA_DIR` overrides the folder (testing). The elevated copy on Linux runs from the
 //! same folder, so it uses the same files; it hands them back to the original user.
 
 use std::path::PathBuf;
@@ -49,13 +49,10 @@ pub fn update_dir() -> PathBuf {
     data_dir().join("update")
 }
 
-/// Linux/macOS: folder for the one-line `install-dir` pointer, the only file kept outside the
+/// Linux: folder for the one-line `install-dir` pointer, the only file kept outside the
 /// install folder (so a newer download can find and update the installed copy).
 #[cfg(unix)]
 pub fn pointer_dir() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
-        return Some(user_home()?.join("Library/Application Support/FastFileRecovery"));
-    }
     // `$XDG_CONFIG_HOME` unless elevated (root's environment is not the user's).
     let from_env = if crate::elevate::original_user_home().is_some() {
         None

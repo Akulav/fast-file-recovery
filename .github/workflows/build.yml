@@ -1,9 +1,8 @@
-# Builds and tests Windows, Linux and macOS on every push and PR.
+# Builds and tests Windows and Linux on every push and PR.
 #
 # Every release ships exactly one file per OS, and that file both installs and updates:
 #   FastFileRecovery-setup.exe       Windows x64 (Inno Setup; asks for the folder once, updates reuse it)
 #   fast-file-recovery-linux-x64     Linux x64 (installs itself into a folder you pick)
-#   fast-file-recovery-macos-arm64   macOS Apple Silicon (installs itself as an .app into a folder you pick)
 # plus SHA256SUMS.txt, which installed copies verify their updates against.
 # These names are API: installed copies look for them. Never rename them.
 #
@@ -150,33 +149,9 @@ jobs:
           path: fast-file-recovery-linux-x64
           if-no-files-found: error
 
-  macos:
-    name: macOS Apple Silicon
-    needs: meta
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-      - name: Test
-        run: cargo test --workspace --locked
-      - name: Build
-        run: |
-          cargo build --release --locked -p ffr-app --target aarch64-apple-darwin
-          cp target/aarch64-apple-darwin/release/fast-file-recovery fast-file-recovery-macos-arm64
-          chmod +x fast-file-recovery-macos-arm64
-          codesign --force -s - fast-file-recovery-macos-arm64
-      - uses: actions/upload-artifact@v4
-        with:
-          name: fast-file-recovery-macos-arm64
-          path: fast-file-recovery-macos-arm64
-          if-no-files-found: error
-
   release:
     name: Publish release
-    needs: [meta, lint, windows, linux, macos]
+    needs: [meta, lint, windows, linux]
     if: needs.meta.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -192,8 +167,8 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          chmod +x fast-file-recovery-linux-x64 fast-file-recovery-macos-arm64
-          sha256sum FastFileRecovery-setup.exe fast-file-recovery-linux-x64 fast-file-recovery-macos-arm64 > SHA256SUMS.txt
+          chmod +x fast-file-recovery-linux-x64
+          sha256sum FastFileRecovery-setup.exe fast-file-recovery-linux-x64 > SHA256SUMS.txt
           cat SHA256SUMS.txt
           {
             echo "## Fast File Recovery $VERSION"
@@ -208,7 +183,6 @@ jobs:
             echo "| --- | --- | --- |"
             echo "| Windows 10/11 (x64) | [FastFileRecovery-setup.exe]($BASE/FastFileRecovery-setup.exe) | Asks where to install. Updates reuse that folder. |"
             echo "| Linux x64 (glibc 2.35+) | [fast-file-recovery-linux-x64]($BASE/fast-file-recovery-linux-x64) | \`chmod +x\` it and run it. It asks where to install. |"
-            echo "| macOS Apple Silicon | [fast-file-recovery-macos-arm64]($BASE/fast-file-recovery-macos-arm64) | \`chmod +x\`, then right-click → Open. It asks where to install. |"
             echo
             echo "The app and everything it saves (settings, saved scans, logs) live in the folder you choose."
             echo "Installed copies update themselves in one click, verified with SHA-256."
@@ -232,5 +206,4 @@ jobs:
           files: |
             dist/FastFileRecovery-setup.exe
             dist/fast-file-recovery-linux-x64
-            dist/fast-file-recovery-macos-arm64
             dist/SHA256SUMS.txt

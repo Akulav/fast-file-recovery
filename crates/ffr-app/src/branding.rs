@@ -25,14 +25,11 @@ pub const RELEASE_BUILD: bool = match option_env!("FFR_RELEASE_BUILD") {
 /// Release asset names. These are API: installed copies look for them. Never rename.
 pub const ASSET_WINDOWS: &str = "FastFileRecovery-setup.exe";
 pub const ASSET_LINUX: &str = "fast-file-recovery-linux-x64";
-pub const ASSET_MACOS: &str = "fast-file-recovery-macos-arm64";
 pub const ASSET_SUMS: &str = "SHA256SUMS.txt";
 
 pub fn this_os_asset() -> &'static str {
     if cfg!(windows) {
         ASSET_WINDOWS
-    } else if cfg!(target_os = "macos") {
-        ASSET_MACOS
     } else {
         ASSET_LINUX
     }

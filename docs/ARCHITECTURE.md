@@ -23,7 +23,6 @@ A Cargo workspace with three crates:
 |---|---|
 | Windows | `\\.\PhysicalDriveN`, storage IOCTLs for size and model, volume locking |
 | Linux | `/sys/block`, `/proc/self/mountinfo`, `O_DIRECT` reads, `BLKROSET` to make the device read-only |
-| macOS | `diskutil -plist`, `/dev/rdiskN` with `F_NOCACHE`, unmounting as the lock |
 | other | Only disk image files |
 
 `io/` provides aligned buffers, a fixed buffer pool and reads that retry and step around bad sectors.
@@ -83,10 +82,10 @@ path), a pool of writer threads, and a manifest of what was recovered and from w
 | `screens/` | Source → Scan → Results → Recover, plus Settings and About (the results table is a `uniform_list`: only rows on screen are built) |
 | `widgets/` | Icons (embedded Lucide SVGs as GPUI assets), the text field, buttons, cards, toasts (`mod.rs`); the progress ring, sector map and sparkline, painted (`charts.rs`); disk cards (`disk_card.rs`) |
 | `preview.rs` | Thumbnails decoded off-thread into ≤ 640 px PNGs (LRU of 200), text and hex of the first 4 KiB |
-| `elevate.rs` | Admin / root per OS: a manifest on Windows, `pkexec` on Linux, `osascript` on macOS |
+| `elevate.rs` | Admin / root per OS: a manifest on Windows and `pkexec` on Linux |
 | `settings.rs` | `settings.toml`, saved on a worker thread |
 | `updater.rs` | GitHub releases, SHA-256 verified; never during a scan or recovery, never as root, never in local builds, never without the user clicking Update |
-| `install/` | Inno Setup on Windows (`installer/ffr.iss`); self-install on Linux / macOS |
+| `install/` | Inno Setup on Windows (`installer/ffr.iss`); self-install on Linux |
 | `theme.rs` | The design system: every colour lives here |
 
 ## Tests and benchmarks

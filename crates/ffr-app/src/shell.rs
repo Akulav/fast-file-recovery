@@ -186,7 +186,13 @@ impl FfrApp {
                         .border_color(Palette::soft(c, 0.5))
                         .shadow_lg()
                         .child(icon(ic, 17., c))
-                        .child(div().flex_1().text_size(px(13.)).child(t.text.clone()))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .text_size(px(13.))
+                                .child(t.text.clone()),
+                        )
                         .child(
                             div()
                                 .id(("toast-x", id as usize))
@@ -298,7 +304,7 @@ impl FfrApp {
                     d = d
                         .child(small(p, "Install folder"))
                         .child(self.install_dir.render("install-dir", p, window, Some(Icon::Folder)))
-                        .child(small(p, if cfg!(target_os = "macos") { "Creates Fast File Recovery.app in this folder." } else { "Also adds an app-menu entry and the fast-file-recovery command." }));
+                        .child(small(p, "Also adds an app-menu entry and the fast-file-recovery command."));
                 }
                 if let Some(e) = &self.install_error {
                     d = d.child(div().text_color(p.danger).text_size(px(12.5)).child(e.clone()));
@@ -386,7 +392,9 @@ impl FfrApp {
                                         match ffr_core::device::image_device(&path) {
                                             Ok(dev) => {
                                                 app.selected = Some((dev.id.clone(), None));
-                                                app.devices.images.push(dev);
+                                                if !app.devices.images.iter().any(|x| x.id == dev.id) {
+                                                    app.devices.images.push(dev);
+                                                }
                                                 app.screen = Screen::Source;
                                             }
                                             Err(e) => app.toasts.error(e.to_string()),

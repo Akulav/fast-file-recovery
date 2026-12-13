@@ -47,7 +47,7 @@ pub struct RecoverOptions {
     pub partial_policy: PartialPolicy,
     pub write_timestamps: bool,
     pub retries: u32,
-    /// Give recovered files to this user (Linux/macOS when elevated).
+    /// Give recovered files to this user (Linux, when elevated).
     pub chown: Option<(u32, u32)>,
     /// Destination is a spinning disk (2 writers instead of 4).
     pub dest_rotational: bool,

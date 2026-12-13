@@ -3,6 +3,7 @@ name = "ffr-core"
 description = "Fast File Recovery engine: devices, scanning, carving and recovery"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -34,9 +35,6 @@ windows-sys = { version = "0.59", features = [
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-plist = "1"
 
 [dev-dependencies]
 fatfs = "0.3"

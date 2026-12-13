@@ -1,6 +1,6 @@
 //! Device enumeration, read-only opening and locking.
 //!
-//! Platform code lives in `windows.rs`, `linux.rs` and `macos.rs`, each implementing the
+//! Platform code lives in `windows.rs` and `linux.rs` (`other.rs` for anything else: images only), each implementing the
 //! [`Platform`] trait. This file holds the shared types and logic.
 
 use crate::error::{CoreError, Result};
@@ -15,20 +15,16 @@ use std::path::{Path, PathBuf};
 mod linux;
 #[cfg(target_os = "linux")]
 use linux::Os;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-use macos::Os;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 use windows::Os;
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod other;
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use other::Os;
 
-/// Stable per-session device id: `PhysicalDriveN`, `/dev/sdX`, `/dev/diskN` or `image:<path>`.
+/// Stable per-session device id: `PhysicalDriveN`, `/dev/sdX` or `image:<path>`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DeviceId(pub String);
 
@@ -183,7 +179,7 @@ pub enum LockMode {
     /// Read-only, no locking.
     None,
     /// Lock the disk so the OS cannot write to it. `unmount` also unmounts its partitions
-    /// (Linux, macOS) — the GUI asks the user before setting it.
+    /// (Linux) — the GUI asks the user before setting it.
     Lock { unmount: bool },
 }
 
@@ -220,7 +216,7 @@ pub fn total_ram() -> Option<u64> {
     Os::total_ram()
 }
 
-/// Give a folder tree to a user (used when running elevated on Linux/macOS).
+/// Give a folder tree to a user (used when running elevated on Linux).
 ///
 /// Runs as root, so it never follows symbolic links: a link planted in the tree (or the tree
 /// root swapped for a link) must not hand some other file to the user.

@@ -111,7 +111,7 @@ pub struct ScanOptions {
     pub cluster_aligned_only: bool,
     /// Lock the disk for the length of the scan.
     pub lock: bool,
-    /// Also unmount partitions (Linux/macOS; asked of the user first).
+    /// Also unmount partitions (Linux; asked of the user first).
     pub unmount: bool,
     /// Where checkpoints are written (`<config>/sessions`).
     pub checkpoint_dir: Option<PathBuf>,

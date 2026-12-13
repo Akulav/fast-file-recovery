@@ -14,7 +14,6 @@ Nothing is ever written to the disk you're saving. No spyware. No telemetry. One
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=flat-square&logo=windows&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-x64-FCC624?style=flat-square&logo=linux&logoColor=black)
-![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-000000?style=flat-square&logo=apple&logoColor=white)
 ![Rust](https://img.shields.io/badge/made%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white)
 ![License](https://img.shields.io/badge/license-source--available-5c6270?style=flat-square)
 
@@ -32,7 +31,6 @@ One file per system. The same file installs the app the first time and updates i
 | :-- | :-- | :-- |
 | 🪟 **Windows 10 / 11** (x64) | [`FastFileRecovery-setup.exe`](https://github.com/Akulav/fast-file-recovery/releases/latest/download/FastFileRecovery-setup.exe) | Asks where to install. The app asks for administrator rights when it starts (raw disk access). |
 | 🐧 **Linux** (x64) | [`fast-file-recovery-linux-x64`](https://github.com/Akulav/fast-file-recovery/releases/latest/download/fast-file-recovery-linux-x64) | glibc 2.35+, X11 or Wayland |
-| 🍎 **macOS** (Apple Silicon) | [`fast-file-recovery-macos-arm64`](https://github.com/Akulav/fast-file-recovery/releases/latest/download/fast-file-recovery-macos-arm64) | macOS 12+ |
 
 Every release also ships `SHA256SUMS.txt` so you can verify your download.
 
@@ -101,15 +99,6 @@ entry with icons and a `fast-file-recovery` terminal command. *Just run it* skip
 Running a newer download later offers to update the installed copy in its folder. Raw disks need root: the app offers
 *Restart with administrator rights* (polkit). Uninstall with `fast-file-recovery --uninstall`.
 
-### macOS (Apple Silicon)
-```bash
-chmod +x fast-file-recovery-macos-arm64
-xattr -d com.apple.quarantine fast-file-recovery-macos-arm64
-./fast-file-recovery-macos-arm64
-```
-It asks for an install folder (default `~/Applications/Fast File Recovery`) and creates `Fast File Recovery.app` there.
-Give it Full Disk Access in *System Settings → Privacy & Security* to read disks.
-
 ### Recovering files
 1. **Pick a disk** (or open a disk image) and press **Start scan**.
 2. **Select the files** you want; preview images, text and hex while the scan runs.
@@ -121,8 +110,7 @@ Give it Full Disk Access in *System Settings → Privacy & Security* to read dis
 ## 📁 Where your data lives
 
 **In the install folder you chose**, next to the program. Nothing goes to `%APPDATA%`, `~/.config` or other system
-folders. The folder is remembered (Windows: by the setup; Linux/macOS: in `~/.config/fast-file-recovery/install-dir`
-or `~/Library/Application Support/FastFileRecovery/install-dir`), so updates keep everything in place. Coming from a
+folders. The folder is remembered (Windows: by the setup; Linux: in `~/.config/fast-file-recovery/install-dir`), so updates keep everything in place. Coming from a
 version before 0.1.3? Update to 0.2.1 first: it moves your old settings and saved scans into the install folder.
 
 | Path | Contents |
@@ -141,7 +129,7 @@ Set `FFR_DATA_DIR` to use a different data folder.
 | Flag | Meaning |
 | :-- | :-- |
 | `--version` | Print the version and exit |
-| `--here` | Run without offering to install (Linux/macOS) |
+| `--here` | Run without offering to install (Linux) |
 | `--portable` | Keep data next to the program, never install |
 | `--uninstall [--delete-data]` | Remove the installed app, and with `--delete-data` its settings, saved scans and logs (Windows: starts the uninstaller) |
 
@@ -160,9 +148,8 @@ Set `FFR_DATA_DIR` to use a different data folder.
 
 | Problem | What to do |
 | :-- | :-- |
-| "Access denied" / disks show *Needs admin* | Start with administrator rights (Windows asks automatically; on Linux/macOS use *Restart with administrator rights*). Disk images work without them. |
+| "Access denied" / disks show *Needs admin* | Start with administrator rights (Windows asks automatically; on Linux use *Restart with administrator rights*). Disk images work without them. |
 | Can't lock the system disk | The OS is running from it, so it can't be locked. Stop using the computer while scanning, or connect the disk to another computer. |
-| macOS: "can't be opened" on first start | Right-click → Open, or `xattr -d com.apple.quarantine <file>`. Internal sealed system volumes on Apple Silicon can't be read raw. |
 | Slow USB disk | USB 2 ports and hubs limit speed. Use a direct USB 3 port. Spinning USB disks are read with one sequential reader on purpose. |
 | Many bad sectors | Stop and use **Create disk image…** to copy the disk once (bad areas are zero-filled and listed in `.ffrmap`), then scan the image. |
 
@@ -184,8 +171,8 @@ flowchart LR
 **Quick scan** reads the file system's own records of deleted files: fast, keeps names and folders, but only while those
 records survive. **Deep scan** reads every sector, recognises files by their magic bytes, then parses each format to
 find where the file ends; names come out generated (`jpg_1f400_640x480.jpg`). **Full** runs both and shows each file once.
-Locking: Windows locks and dismounts the disk's volumes, Linux sets the block devices read-only (`BLKROSET`), macOS
-unmounts the disk; locks are released on every exit path.
+Locking: Windows locks and dismounts the disk's volumes, Linux sets the block devices read-only (`BLKROSET`) and
+unmounts its partitions after asking; locks are released on every exit path.
 
 ### Publishing a release
 
@@ -194,9 +181,9 @@ Releases are fully automated by [`.github/workflows/build.yml`](.github/workflow
 1. Add bullets under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), then `cargo xtask bump patch|minor|major`
    (updates `Cargo.toml`, `Cargo.lock` and the changelog heading).
 2. Push to `main`.
-3. If no release with that version exists, CI checks formatting and Clippy, tests and builds all three systems, tags the
-   commit `vX.Y.Z` and publishes a GitHub release with exactly three programs, `FastFileRecovery-setup.exe`,
-   `fast-file-recovery-linux-x64` and `fast-file-recovery-macos-arm64`, plus `SHA256SUMS.txt`. The notes come from the
+3. If no release with that version exists, CI checks formatting and Clippy, tests and builds both systems, tags the
+   commit `vX.Y.Z` and publishes a GitHub release with exactly two programs, `FastFileRecovery-setup.exe`
+   and `fast-file-recovery-linux-x64`, plus `SHA256SUMS.txt`. The notes come from the
    changelog. A version with a hyphen (`0.2.0-beta.1`) becomes a pre-release.
 4. Installed copies find the release on GitHub by themselves (20 seconds after start and every 6 hours, or with
    *Check for updates* in About).
@@ -207,7 +194,7 @@ Releases are fully automated by [`.github/workflows/build.yml`](.github/workflow
 
 - **Windows:** runs `FastFileRecovery-setup.exe /VERYSILENT /UPDATE` with the current install folder. The setup closes the
   app, installs into the same folder and starts the new version.
-- **Linux / macOS:** swaps the binary in the install folder in place (re-signing the app on macOS) and restarts.
+- **Linux:** swaps the binary in the install folder in place and restarts.
 
 Updates never run during a scan or recovery, never in the elevated copy, and never in local builds (only CI sets
 `FFR_RELEASE_BUILD=1`).

@@ -5,6 +5,5 @@
 crates/ffr-core/tests/samples/** binary
 *.png binary
 *.ico binary
-*.icns binary
 *.bmp binary
 *.ttf binary

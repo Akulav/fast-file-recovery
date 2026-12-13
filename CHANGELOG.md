@@ -4,6 +4,29 @@ All notable changes to Fast File Recovery are documented here. The format follow
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-13
+
+### Removed
+- **macOS is no longer supported.** Releases now ship two files: `FastFileRecovery-setup.exe` for Windows and
+  `fast-file-recovery-linux-x64` for Linux. The macOS build, its installer and its CI job are gone. Disk images made on
+  a Mac can still be scanned on Windows or Linux.
+- "Open disk image…" no longer offers `.dmg` files (they are usually compressed, so they can't be scanned raw).
+
+### Fixed
+- Partition names no longer spill out of their segment on the disk card. Narrow partitions show no text (their name
+  is in the tooltip), medium ones show just the file system, and segments have a small gap between them.
+- The Scan screen now redraws as soon as the phase, lock state or a warning changes, not only when progress moves.
+- The "Creating disk image" dialog always switches to its finished state when the image is done.
+- Stopping a quick scan no longer says it can be resumed (only deep scans can).
+- Scanning a freshly made image twice no longer lists that image twice.
+- Long messages in notifications wrap inside the notification.
+
+### Changed
+- Disk cards on the Source screen are laid out in two equal columns, so every card has the same width.
+- The disk list redraws only when a disk, partition or mount actually changes.
+- Faster results list on very large scans: counting file types no longer allocates per file, and sorting by name,
+  type or path computes each key once.
+
 ## [0.5.0] - 2026-11-29
 
 ### Fixed

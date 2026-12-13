@@ -125,19 +125,28 @@ pub fn ui(app: &mut FfrApp, _window: &mut Window, cx: &mut Context<FfrApp>) -> A
             },
         )));
     } else {
-        let mut grid = div().flex().flex_wrap().gap(px(14.));
-        for (i, dev) in devices.iter().enumerate() {
-            let (sel, part) = match &app.selected {
-                Some((id, part)) if *id == dev.id => (true, *part),
-                _ => (false, None),
-            };
-            grid = grid.child(
-                div()
-                    .flex_1()
-                    .min_w(px(320.))
-                    .max_w(px(560.))
-                    .child(disk_card(p, cx, i, dev, sel, part, busy)),
-            );
+        // Two equal columns (one card alone fills the row), so every card has the same width.
+        let cols = if devices.len() > 1 { 2 } else { 1 };
+        let mut grid = div().flex().flex_col().gap(px(14.));
+        for (r, row) in devices.chunks(cols).enumerate() {
+            let mut line = div().flex().gap(px(14.));
+            for (j, dev) in row.iter().enumerate() {
+                let i = r * cols + j;
+                let (sel, part) = match &app.selected {
+                    Some((id, part)) if *id == dev.id => (true, *part),
+                    _ => (false, None),
+                };
+                line = line.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(disk_card(p, cx, i, dev, sel, part, busy)),
+                );
+            }
+            for _ in row.len()..cols {
+                line = line.child(div().flex_1().min_w(px(0.)));
+            }
+            grid = grid.child(line);
         }
         c = c.child(grid);
     }
@@ -146,8 +155,6 @@ pub fn ui(app: &mut FfrApp, _window: &mut Window, cx: &mut Context<FfrApp>) -> A
         if dev.is_system {
             let os = if cfg!(windows) {
                 "Windows"
-            } else if cfg!(target_os = "macos") {
-                "macOS"
             } else {
                 "The system"
             };
@@ -157,9 +164,6 @@ pub fn ui(app: &mut FfrApp, _window: &mut Window, cx: &mut Context<FfrApp>) -> A
                 Icon::Alert,
                 format!("{os} is running from this disk; new writes may overwrite deleted data. Stop using the computer and scan, or make an image from another computer."),
             ));
-            if cfg!(target_os = "macos") {
-                c = c.child(small(p, "Internal sealed system volumes on Apple Silicon can't be read raw. External disks and images work."));
-            }
         }
     }
 

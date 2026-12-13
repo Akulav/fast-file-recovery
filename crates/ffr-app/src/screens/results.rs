@@ -59,9 +59,16 @@ pub fn rebuild(r: &mut ResultsState, s: &Session) {
         let ext = ext_of(s, h);
         cat_counts[cat.index()].0 += 1;
         cat_counts[cat.index()].1 += h.len;
-        let e = ext_map.entry(ext.to_string()).or_insert((cat, 0, 0));
-        e.1 += 1;
-        e.2 += h.len;
+        // (look up before inserting: no allocation per hit for extensions already counted)
+        match ext_map.get_mut(ext.as_ref()) {
+            Some(e) => {
+                e.1 += 1;
+                e.2 += h.len;
+            }
+            None => {
+                ext_map.insert(ext.to_string(), (cat, 1, h.len));
+            }
+        }
         if !r.cat_on[cat.index()] || r.ext_off.contains(ext.as_ref()) {
             continue;
         }
@@ -97,35 +104,17 @@ pub fn rebuild(r: &mut ResultsState, s: &Session) {
             filtered.sort_by_key(|&i| (s.hits[i as usize].confidence, s.hits[i as usize].offset))
         }
         SortCol::Ext => {
-            let keys: HashMap<u32, String> = filtered
-                .iter()
-                .map(|&i| (i, ext_of(s, &s.hits[i as usize]).into_owned()))
-                .collect();
-            filtered.sort_by(|a, b| keys[a].cmp(&keys[b]));
+            filtered.sort_by_cached_key(|&i| ext_of(s, &s.hits[i as usize]).into_owned())
         }
         SortCol::Name => {
-            let keys: HashMap<u32, String> = filtered
-                .iter()
-                .map(|&i| (i, s.display_name(&s.hits[i as usize]).to_lowercase()))
-                .collect();
-            filtered.sort_by(|a, b| keys[a].cmp(&keys[b]));
+            filtered.sort_by_cached_key(|&i| s.display_name(&s.hits[i as usize]).to_lowercase())
         }
-        SortCol::Path => {
-            let keys: HashMap<u32, String> = filtered
-                .iter()
-                .map(|&i| {
-                    let h = &s.hits[i as usize];
-                    (
-                        i,
-                        s.extra(h)
-                            .and_then(|e| e.path.clone())
-                            .unwrap_or_default()
-                            .to_lowercase(),
-                    )
-                })
-                .collect();
-            filtered.sort_by(|a, b| keys[a].cmp(&keys[b]));
-        }
+        SortCol::Path => filtered.sort_by_cached_key(|&i| {
+            s.extra(&s.hits[i as usize])
+                .and_then(|e| e.path.as_deref())
+                .unwrap_or_default()
+                .to_lowercase()
+        }),
     }
     if !asc {
         filtered.reverse();

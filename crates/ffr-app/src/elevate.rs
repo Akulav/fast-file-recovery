@@ -1,7 +1,7 @@
 //! Admin / root handling per OS.
 //!
-//! Windows release builds request admin rights in the manifest. Linux uses `pkexec`, macOS uses
-//! `osascript … with administrator privileges`; both pass `FFR_ORIG_UID` so the elevated copy
+//! Windows release builds request admin rights in the manifest. Linux uses `pkexec` and passes
+//! `FFR_ORIG_UID` so the elevated copy
 //! keeps using the original user's folders and gives recovered files back to that user.
 
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ pub fn set_elevated_flag(v: bool) {
     let _ = ELEVATED_FLAG.set(v);
 }
 
-/// True in the copy started by "Restart with administrator rights" (Linux/macOS).
+/// True in the copy started by "Restart with administrator rights" (Linux).
 pub fn is_elevated_instance() -> bool {
     ELEVATED_FLAG.get().copied().unwrap_or(false)
 }
@@ -28,7 +28,7 @@ pub fn relaunch_elevated() -> Result<(), String> {
     imp::relaunch_elevated()
 }
 
-/// The original user's uid/gid when running elevated on Linux/macOS.
+/// The original user's uid/gid when running elevated on Linux.
 pub fn original_ids() -> Option<(u32, u32)> {
     imp::original_ids()
 }
@@ -164,51 +164,8 @@ mod imp {
         })
     }
 
-    #[cfg(target_os = "macos")]
-    pub fn relaunch_elevated() -> Result<(), String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        // SAFETY: getuid has no preconditions.
-        let uid = unsafe { libc::getuid() };
-        let script = format!(
-            "do shell script \"{}\" with administrator privileges",
-            applescript_escape(&format!(
-                "FFR_ORIG_UID={uid} {} --elevated --here > /dev/null 2>&1 &",
-                shell_quote(&exe.to_string_lossy())
-            ))
-        );
-        Command::new("/usr/bin/osascript")
-            .arg("-e")
-            .arg(script)
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    }
-
-    /// Single-quote for `/bin/sh`.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(super) fn shell_quote(s: &str) -> String {
-        format!("'{}'", s.replace('\'', "'\\''"))
-    }
-
-    /// Escape for the inside of an AppleScript string literal.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(super) fn applescript_escape(s: &str) -> String {
-        s.replace('\\', "\\\\").replace('"', "\\\"")
-    }
-
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(target_os = "linux"))]
     pub fn relaunch_elevated() -> Result<(), String> {
         Err("Not supported on this system.".into())
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::imp::{applescript_escape, shell_quote};
-
-    #[test]
-    fn quoting() {
-        assert_eq!(shell_quote("/a b/it's"), "'/a b/it'\\''s'");
-        assert_eq!(applescript_escape(r#"a"b\c"#), r#"a\"b\\c"#);
     }
 }

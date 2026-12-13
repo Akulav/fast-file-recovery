@@ -208,9 +208,6 @@ pub fn ui(app: &mut FfrApp, _window: &mut Window, cx: &mut Context<FfrApp>) -> A
                 .child(line),
         );
     }
-    if cfg!(target_os = "macos") {
-        safety = safety.child(small(p, "macOS: give the app Full Disk Access (System Settings → Privacy & Security) to read external disks. Internal sealed system volumes on Apple Silicon can't be read raw; external disks and images work."));
-    }
     let keys = [
         ("Ctrl+O", "open a disk image"),
         ("F5", "refresh disks"),

@@ -3,6 +3,7 @@ name = "xtask"
 description = "Build tasks for Fast File Recovery (cargo xtask …)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 publish = false
@@ -11,4 +12,3 @@ publish = false
 resvg = "0.45"
 image = { version = "0.25", default-features = false, features = ["png", "bmp", "jpeg", "gif", "tiff", "webp"] }
 ico = "0.4"
-icns = "0.3"

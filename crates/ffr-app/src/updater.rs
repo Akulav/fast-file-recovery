@@ -1,5 +1,5 @@
 //! Updater: check GitHub releases, download this OS's asset, verify SHA-256, apply.
-//! Never runs during a scan or recovery, never as root on Linux/macOS, never in local builds,
+//! Never runs during a scan or recovery, never as root on Linux, never in local builds,
 //! and never installs anything without the user clicking Update.
 
 use crate::branding::{self, ASSET_SUMS, REPO_API_LATEST, REPO_API_RELEASES, VERSION};

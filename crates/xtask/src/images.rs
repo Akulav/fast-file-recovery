@@ -33,7 +33,6 @@ pub fn icons(root: &Path) -> Result<()> {
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let sizes = [16u32, 24, 32, 48, 64, 128, 256, 512, 1024];
     let mut ico = ico::IconDir::new(ico::ResourceType::Icon);
-    let mut icns = icns::IconFamily::new();
     for &s in &sizes {
         let pm = render(&tree, s, s)?;
         let data = rgba(&pm);
@@ -41,31 +40,13 @@ pub fn icons(root: &Path) -> Result<()> {
         img.save(out.join(format!("icon-{s}.png")))
             .map_err(|e| e.to_string())?;
         if s <= 256 {
-            let ii = ico::IconImage::from_rgba_data(s, s, data.clone());
+            let ii = ico::IconImage::from_rgba_data(s, s, data);
             ico.add_entry(ico::IconDirEntry::encode(&ii).map_err(|e| e.to_string())?);
-        }
-        let ty = match s {
-            16 => Some(icns::IconType::RGBA32_16x16),
-            32 => Some(icns::IconType::RGBA32_32x32),
-            64 => Some(icns::IconType::RGBA32_64x64),
-            128 => Some(icns::IconType::RGBA32_128x128),
-            256 => Some(icns::IconType::RGBA32_256x256),
-            512 => Some(icns::IconType::RGBA32_512x512),
-            1024 => Some(icns::IconType::RGBA32_512x512_2x),
-            _ => None,
-        };
-        if let Some(ty) = ty {
-            let im = icns::Image::from_data(icns::PixelFormat::RGBA, s, s, data)
-                .map_err(|e| e.to_string())?;
-            icns.add_icon_with_type(&im, ty)
-                .map_err(|e| e.to_string())?;
         }
     }
     let f = std::fs::File::create(out.join("icon.ico")).map_err(|e| e.to_string())?;
     ico.write(f).map_err(|e| e.to_string())?;
-    let f = std::fs::File::create(out.join("icon.icns")).map_err(|e| e.to_string())?;
-    icns.write(f).map_err(|e| e.to_string())?;
-    println!("wrote assets/icons (png 16–1024, icon.ico, icon.icns)");
+    println!("wrote assets/icons (png 16–1024, icon.ico)");
     Ok(())
 }
 

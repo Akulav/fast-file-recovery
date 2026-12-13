@@ -3,7 +3,7 @@
 //! Commands:
 //!   bump patch|minor|major   bump the workspace version, refresh Cargo.lock, roll the changelog
 //!   release [--no-push]      pre-push checks, then `git push` (CI tags and publishes)
-//!   icons                    render assets/icon.svg to PNG 16–1024, icon.ico and icon.icns
+//!   icons                    render assets/icon.svg to PNG 16–1024 and icon.ico
 //!   installer-images         render installer/wizard-large.bmp and wizard-small.bmp
 //!   samples                  regenerate the test sample files (crates/ffr-core/tests/samples)
 //!   dist                     build this OS's release file into dist/ with its release name
@@ -270,11 +270,7 @@ fn dist() -> Result<()> {
             .arg(root.join("installer/ffr.iss")))?;
         println!("dist/FastFileRecovery-setup.exe");
     } else {
-        let name = if cfg!(target_os = "macos") {
-            "fast-file-recovery-macos-arm64"
-        } else {
-            "fast-file-recovery-linux-x64"
-        };
+        let name = "fast-file-recovery-linux-x64";
         std::fs::copy(
             root.join("target/release/fast-file-recovery"),
             dist.join(name),
@@ -312,11 +308,9 @@ fn check() -> Result<()> {
         "warnings",
     ]))?;
     run(Command::new("cargo").args(["test", "--workspace", "--locked"]))?;
-    for t in ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"] {
-        if let Err(e) = run(Command::new("cargo").args(["check", "-p", "ffr-core", "--target", t]))
-        {
-            eprintln!("warning: cross check for {t} failed: {e}");
-        }
+    let t = "x86_64-unknown-linux-gnu";
+    if let Err(e) = run(Command::new("cargo").args(["check", "-p", "ffr-core", "--target", t])) {
+        eprintln!("warning: cross check for {t} failed: {e}");
     }
     Ok(())
 }

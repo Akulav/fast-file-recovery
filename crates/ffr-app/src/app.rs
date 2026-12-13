@@ -71,14 +71,16 @@ impl Devices {
         });
     }
 
-    fn poll(&mut self) {
-        if let Some(rx) = &self.rx {
-            if let Ok(v) = rx.try_recv() {
-                self.list = v;
-                self.loaded = true;
-                self.rx = None;
-            }
-        }
+    /// Returns whether the list changed.
+    fn poll(&mut self) -> bool {
+        let Some(Ok(v)) = self.rx.as_ref().map(|rx| rx.try_recv()) else {
+            return false;
+        };
+        self.rx = None;
+        let changed = !self.loaded || v != self.list;
+        self.list = v;
+        self.loaded = true;
+        changed
     }
 
     pub fn refreshing(&self) -> bool {
@@ -309,21 +311,20 @@ impl RecoverState {
         });
     }
 
-    fn poll(&mut self) -> Vec<RecoverEvent> {
-        if let Some(rx) = &self.check_rx {
-            if let Ok((c, rot)) = rx.try_recv() {
-                self.check = Some(c);
-                self.dest_rotational = rot;
-                self.check_rx = None;
-            }
+    /// Returns whether a destination check finished, and the job's new events.
+    fn poll(&mut self) -> (bool, Vec<RecoverEvent>) {
+        let mut checked = false;
+        if let Some(Ok((c, rot))) = self.check_rx.as_ref().map(|rx| rx.try_recv()) {
+            self.check = Some(c);
+            self.dest_rotational = rot;
+            self.check_rx = None;
+            checked = true;
         }
-        let mut out = Vec::new();
-        if let Some((_, rx)) = &self.job {
-            while let Ok(e) = rx.try_recv() {
-                out.push(e);
-            }
-        }
-        out
+        let out = match &self.job {
+            Some((_, rx)) => rx.try_iter().collect(),
+            None => Vec::new(),
+        };
+        (checked, out)
     }
 }
 
@@ -362,7 +363,7 @@ pub struct FfrApp {
     session_io: Option<Receiver<Result<Session, String>>>,
     save_io: Option<Receiver<Result<(), String>>>,
     pub category_totals: [(u64, u64); 6],
-    /// Folder typed into the install dialog (Linux/macOS).
+    /// Folder typed into the install dialog (Linux).
     pub install_dir: Field,
     pub install_error: Option<String>,
     pub search: Field,
@@ -511,13 +512,13 @@ impl FfrApp {
             );
             return;
         }
-        // Linux/macOS: locking unmounts partitions; ask first.
+        // Linux: locking unmounts partitions; ask first.
         let mounted: Vec<String> = dev
             .partitions
             .iter()
             .flat_map(|p| p.mount_points.iter().cloned())
             .collect();
-        let needs_unmount = cfg!(any(target_os = "linux", target_os = "macos"))
+        let needs_unmount = cfg!(target_os = "linux")
             && self.lock_disk
             && !unlocked
             && !dev.is_system
@@ -617,6 +618,10 @@ impl FfrApp {
         while let Ok(e) = scan.rx.try_recv() {
             events.push(e);
         }
+        // Any event (phase, lock, warning, progress…) changes what the Scan screen shows.
+        if !events.is_empty() {
+            self.dirty = true;
+        }
         for e in events {
             match e {
                 ScanEvent::Phase(p) => scan.phase = p,
@@ -656,7 +661,9 @@ impl FfrApp {
                 }
                 ScanEvent::Done(summary) => {
                     scan.finished_at = Some(Instant::now());
-                    if summary.cancelled {
+                    if summary.cancelled && scan.opts.mode == ScanMode::Quick {
+                        self.toasts.info("Scan stopped.");
+                    } else if summary.cancelled {
                         self.toasts
                             .info("Scan stopped. It was saved, so you can resume it later.");
                     } else {
@@ -764,6 +771,7 @@ impl FfrApp {
         if let Some(rx) = &self.save_io {
             if let Ok(r) = rx.try_recv() {
                 self.save_io = None;
+                self.dirty = true;
                 match r {
                     Ok(()) => self.toasts.success("Scan saved."),
                     Err(e) => self.toasts.error(e),
@@ -774,6 +782,7 @@ impl FfrApp {
             if let Ok(found) = rx.try_recv() {
                 let (unlocked, unmount) = (*unlocked, *unmount);
                 self.pending_start = None;
+                self.dirty = true;
                 match found {
                     Some(s) => {
                         self.dialog = Some(Dialog::Resume {
@@ -789,6 +798,7 @@ impl FfrApp {
         if let Some(rx) = &self.session_io {
             if let Ok(r) = rx.try_recv() {
                 self.session_io = None;
+                self.dirty = true;
                 match r {
                     Ok(s) => {
                         self.preview.clear();
@@ -823,10 +833,7 @@ impl FfrApp {
     pub fn open_image(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .set_title("Open disk image")
-            .add_filter(
-                "Disk images",
-                &["img", "dd", "raw", "bin", "iso", "dmg", "vhd"],
-            )
+            .add_filter("Disk images", &["img", "dd", "raw", "bin", "iso", "vhd"])
             .add_filter("All files", &["*"])
             .pick_file()
         else {
@@ -892,6 +899,7 @@ impl FfrApp {
     fn poll_imaging(&mut self) {
         let Some(img) = &mut self.imaging else { return };
         while let Ok(e) = img.rx.try_recv() {
+            self.dirty = true;
             match e {
                 ImageEvent::Progress {
                     bytes_done,
@@ -931,7 +939,11 @@ impl FfrApp {
     // ------------------------------------------------------------ recovery
 
     fn poll_recover(&mut self) {
-        for e in self.recover.poll() {
+        let (checked, events) = self.recover.poll();
+        if checked || !events.is_empty() {
+            self.dirty = true;
+        }
+        for e in events {
             match e {
                 RecoverEvent::Progress {
                     files_done,
@@ -977,7 +989,9 @@ impl FfrApp {
     /// Poll every job; redraw when something changed. Returns whether to poll again soon.
     fn tick(&mut self, cx: &mut Context<Self>) -> bool {
         let before = self.state_key();
-        self.devices.poll();
+        if self.devices.poll() {
+            self.dirty = true;
+        }
         self.poll_scan();
         self.poll_sessions();
         self.poll_recover();
@@ -1117,10 +1131,6 @@ fn find_resumable(
 pub fn open_path(path: &std::path::Path) -> Result<(), String> {
     let mut cmd = if cfg!(windows) {
         let mut c = std::process::Command::new("explorer");
-        c.arg(path);
-        c
-    } else if cfg!(target_os = "macos") {
-        let mut c = std::process::Command::new("open");
         c.arg(path);
         c
     } else {

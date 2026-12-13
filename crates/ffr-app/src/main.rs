@@ -88,7 +88,7 @@ fn main() -> ExitCode {
     if has("--portable") {
         std::env::set_var("FFR_PORTABLE", "1");
     }
-    // The elevated copy on Linux/macOS (and anything run as root there) never installs, updates
+    // The elevated copy on Linux (and anything run as root there) never installs, updates
     // or moves files. Windows always runs as administrator, so that alone doesn't count.
     let may_install = !elevate::is_elevated_instance() && !(cfg!(unix) && elevate::is_elevated());
     let startup = install::on_startup(has("--here"), may_install);

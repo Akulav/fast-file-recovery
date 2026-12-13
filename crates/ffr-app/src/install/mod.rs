@@ -5,7 +5,7 @@
 //! * **Windows** — `FastFileRecovery-setup.exe` (Inno Setup, `installer/ffr.iss`). The first run
 //!   asks for the install folder. Inno remembers it, so running a newer setup later, or the in-app
 //!   update (which starts the setup with `/UPDATE`), installs into the same folder without asking.
-//! * **Linux / macOS** — the bare binary. Started from anywhere, it offers to install itself into a
+//! * **Linux** — the bare binary. Started from anywhere, it offers to install itself into a
 //!   folder the user picks; the folder is remembered in `<old config dir>/install-dir`. A newer
 //!   download started later offers to update that folder. In-app updates swap the binary in place.
 //!
@@ -19,15 +19,11 @@ use std::path::{Path, PathBuf};
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as imp;
-#[cfg(target_os = "macos")]
-mod macos;
-#[cfg(target_os = "macos")]
-use macos as imp;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 use windows as imp;
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux")))]
 mod imp {
     use std::path::{Path, PathBuf};
     pub fn remembered_root() -> Option<PathBuf> {
@@ -58,25 +54,11 @@ pub const DATA_ENTRIES: &[&str] = &["sessions", "logs", "update", "settings.toml
 // Locations
 // ---------------------------------------------------------------------------------------------
 
-/// Folder a program belongs to: its own folder, or for `X.app/Contents/MacOS/bin` the folder that
-/// holds `X.app`.
-pub fn root_of_exe(exe: &Path) -> Option<PathBuf> {
-    let dir = exe.parent()?;
-    let bundle = dir
-        .parent()
-        .filter(|_| dir.file_name().is_some_and(|n| n == "MacOS"))
-        .filter(|contents| contents.file_name().is_some_and(|n| n == "Contents"))
-        .and_then(Path::parent)
-        .filter(|b| b.extension().is_some_and(|e| e == "app"));
-    match bundle {
-        Some(b) => b.parent().map(Path::to_path_buf),
-        None => Some(dir.to_path_buf()),
-    }
-}
-
-/// Folder of the running program (see [`root_of_exe`]).
+/// Folder of the running program.
 pub fn program_root() -> Option<PathBuf> {
-    std::env::current_exe().ok().and_then(|e| root_of_exe(&e))
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
 }
 
 pub fn is_install_root(dir: &Path) -> bool {
@@ -166,7 +148,7 @@ fn remove_any(p: &Path) -> std::io::Result<()> {
 // Startup
 // ---------------------------------------------------------------------------------------------
 
-/// What to offer when the app starts (Linux/macOS, started outside the install folder).
+/// What to offer when the app starts (Linux, started outside the install folder).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(windows, allow(dead_code))]
 pub enum StartupOffer {
@@ -252,7 +234,7 @@ pub(crate) fn is_newer(ours: &str, installed: Option<&str>) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Shared by Linux and macOS
+// Linux
 // ---------------------------------------------------------------------------------------------
 
 #[cfg(unix)]
@@ -339,7 +321,7 @@ pub(crate) mod unix {
     }
 
     /// Replace `target` with a copy of `source`; the previous file stays as `.old` until the next
-    /// start (renaming a running program is fine on Linux and macOS).
+    /// start (renaming a running program is fine on Linux).
     pub fn swap_in(source: &Path, target: &Path) -> Result<(), String> {
         let staged = target.with_extension("new");
         std::fs::copy(source, &staged).map_err(|e| format!("Couldn't copy the program: {e}"))?;
@@ -370,25 +352,6 @@ mod tests {
         assert!(is_newer("0.2.0", Some("0.1.9")));
         assert!(!is_newer("0.1.0", Some("0.1.0")));
         assert!(is_newer("0.1.0", None));
-    }
-
-    #[test]
-    fn program_roots() {
-        let p = |s: &str| PathBuf::from(s);
-        assert_eq!(
-            root_of_exe(&p("/opt/ffr/fast-file-recovery")),
-            Some(p("/opt/ffr"))
-        );
-        assert_eq!(
-            root_of_exe(&p(
-                "/Users/a/Applications/Fast File Recovery/Fast File Recovery.app/Contents/MacOS/fast-file-recovery"
-            )),
-            Some(p("/Users/a/Applications/Fast File Recovery"))
-        );
-        assert_eq!(
-            root_of_exe(&p("/x/MacOS/fast-file-recovery")),
-            Some(p("/x/MacOS"))
-        );
     }
 
     #[test]
