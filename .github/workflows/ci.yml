@@ -1,0 +1,118 @@
+# CI: checks and builds on every push to main and every pull request; release.yml runs it again and publishes what
+# the builds leave as artifacts. "Version" is the same in every Akulav repository (docs/RELEASING.md); the other jobs
+# are this project's own.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Only CI builds may update themselves (crates/ffr-app/src/branding.rs).
+  FFR_RELEASE_BUILD: "1"
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: The version file and CHANGELOG.md agree
+        run: bash .github/scripts/version.sh
+
+  lint:
+    name: Format & Clippy
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Window system packages (GPUI)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype6-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-render0-dev pkg-config
+      - name: Cargo.lock has the workspace version for every crate
+        run: |
+          version=$(bash .github/scripts/version.sh)
+          for crate in ffr-core ffr-app xtask; do
+            v=$(awk -v n="$crate" '$0=="name = \""n"\""{getline; gsub(/version = |"/,""); print; exit}' Cargo.lock)
+            [ "$v" = "$version" ] || { echo "::error::Cargo.lock has $crate $v, expected $version"; exit 1; }
+          done
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  windows:
+    name: Windows x64
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Build
+        run: cargo build --release --locked -p ffr-app
+      - name: Version for the setup
+        id: v
+        shell: bash
+        run: echo "version=$(bash .github/scripts/version.sh)" >> "$GITHUB_OUTPUT"
+      - name: Setup (install + update in one file)
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVersion=${{ steps.v.outputs.version }}" "/DSourceExe=$PWD\target\release\fast-file-recovery.exe" installer\ffr.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item dist\FastFileRecovery-setup.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FastFileRecovery-setup.exe
+          path: FastFileRecovery-setup.exe
+          if-no-files-found: error
+
+  linux:
+    name: Linux x64
+    needs: version
+    # (GPUI links X11 / Wayland / xkbcommon / fontconfig: built natively on 22.04, so it needs glibc 2.35+)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Window system packages (GPUI)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libfontconfig1-dev libfreetype6-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-shape0-dev libxcb-render0-dev pkg-config
+      - name: Test
+        run: |
+          cargo test --workspace --locked
+          cargo test -p ffr-core --release --locked -- --ignored
+      - name: Build
+        run: |
+          cargo build --release --locked -p ffr-app
+          cp target/release/fast-file-recovery fast-file-recovery-linux-x64
+          chmod +x fast-file-recovery-linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fast-file-recovery-linux-x64
+          path: fast-file-recovery-linux-x64
+          if-no-files-found: error

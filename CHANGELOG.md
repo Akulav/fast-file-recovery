@@ -4,6 +4,18 @@ All notable changes to Fast File Recovery are documented here. The format follow
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-21
+
+### Added
+
+- [docs/API.md](docs/API.md): the full API reference (engine API, recovery reports, disk images and `.ffrmap` files, command line, update check).
+- [docs/RELEASING.md](docs/RELEASING.md): versions, the changelog and how a tag becomes a release with checksums.
+
+### Changed
+
+- Releases follow the convention shared by every Akulav app ([docs/RELEASING.md](docs/RELEASING.md)): pushing a `vX.Y.Z` tag publishes the release (a push to `main` only runs the checks), and `SHA256SUMS.txt` now also lists the SHA-256 of the source archives. The workflows are `ci.yml` (checks and builds) and `release.yml`. The release file names are unchanged, so installed copies keep updating.
+- `cargo xtask release` now pushes `main`, then tags `vX.Y.Z` and pushes the tag.
+
 ## [1.0.0] - 2026-12-13
 
 ### Removed

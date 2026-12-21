@@ -99,7 +99,8 @@ Do not add a dependency that needs a C toolchain beyond MSVC or the system linke
 │  │     └─ branding.rs       # name, author, repo URL, version constants
 │  └─ xtask/                  # cargo xtask bump|release|icons|installer-images|dist|check
 └─ .github/workflows/
-   └─ build.yml               # Build & Release (same logic as akulav-mc-launcher)
+   ├─ ci.yml                  # checks + builds on every push; reused by release.yml
+   └─ release.yml             # on a vX.Y.Z tag: SHA256SUMS.txt + GitHub release (docs/RELEASING.md)
 ```
 
 ---
@@ -344,23 +345,23 @@ Events are batched by the engine to at most 10 per second. The GUI drains the ch
   1. Add bullet(s) under `## [Unreleased]` in `CHANGELOG.md` (Keep a Changelog sections: Added / Changed / Fixed / Removed), written for users.
   2. `cargo xtask bump patch|minor|major`: `patch` for fixes and cleanup, `minor` for user-visible additions, `major` only when the user asks. It updates `Cargo.toml`, refreshes `Cargo.lock` (`cargo update -w`) and turns `[Unreleased]` into `## [X.Y.Z] - YYYY-MM-DD` with a fresh empty `[Unreleased]` above it.
   3. Run the checks (§12) and report results honestly.
-  4. **Commit automatically** as `Release vX.Y.Z: <short summary>`, with the changelog section as the commit body. Commit everything for that change in one commit (including lockfile changes).
-- **Pushing is the user's call** (they push from GitHub Desktop). Never push, and never create or push tags by hand. CI creates the tag.
-- `cargo xtask release [--no-push]`: pre-push checks (versions agree, changelog section exists and isn't empty, clean tree, tag `vX.Y.Z` not on the remote), then `git push`. `--no-push` only checks.
-- A version with a hyphen (`0.2.0-beta.1`) becomes a GitHub pre-release.
+  4. **Commit automatically** as `vX.Y.Z: <short summary>`, with the changelog section as the commit body. Commit everything for that change in one commit (including lockfile changes).
+- **Pushing is the user's call** unless they ask. The tag `vX.Y.Z` is what publishes a release; tag only the release commit.
+- `cargo xtask release [--no-push]`: pre-push checks (versions agree, changelog section exists and isn't empty, clean tree, tag `vX.Y.Z` not on the remote), then pushes `main`, tags `vX.Y.Z` and pushes the tag. `--no-push` only checks.
+- Plain `X.Y.Z` versions only (the shared `version.sh` refuses suffixes).
 
 ---
 
 ## 11. CI and release workflows
 
-One workflow, `.github/workflows/build.yml` (**Build & Release**), the same logic as akulav-mc-launcher. It runs on every push to `main`, every tag, every pull request and `workflow_dispatch`; `permissions: contents: write`; `FFR_RELEASE_BUILD=1` for every job. Use only maintained actions (`actions/checkout@v4`, `dtolnay/rust-toolchain`, `Swatinem/rust-cache@v2`, `softprops/action-gh-release@v2`).
+The convention shared by every Akulav app ([docs/RELEASING.md](docs/RELEASING.md)). `.github/workflows/ci.yml` runs on every push to `main`, every pull request and `workflow_dispatch`, and is reused by `.github/workflows/release.yml`, which runs when a `vX.Y.Z` tag is pushed. `FFR_RELEASE_BUILD=1` for every job. Use only maintained actions.
 
-1. **meta (Version):** read the version from `[workspace.package]`, check it matches every crate in `Cargo.lock`. `release=true` when the push is a tag matching the version, or a push to `main` and no GitHub release `vX.Y.Z` exists yet (nothing is published twice). Then the `CHANGELOG.md` section must exist. A hyphen → `prerelease=true`.
-2. **lint:** `cargo fmt --all --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings`.
+1. **Version:** `bash .github/scripts/version.sh` (the same in every Akulav repository): the workspace version equals the newest `CHANGELOG.md` release.
+2. **lint:** `cargo fmt --all --check` + `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `Cargo.lock` carries the workspace version for every crate.
 3. **windows / linux** (each tests, then builds its one file):
    - Windows: `cargo test` → `cargo build --release --locked -p ffr-app` → Inno Setup (`choco install innosetup` when missing) → `FastFileRecovery-setup.exe`.
    - Linux (Ubuntu 22.04): GPUI's window-system dev packages, `cargo test` + the ignored round-trip test → `cargo build --release -p ffr-app` (glibc 2.35+) → `fast-file-recovery-linux-x64`.
-4. **release** (needs all of the above, only when `release=true`): `SHA256SUMS.txt`, notes = that version's changelog section + a download table + checksums → tag `vX.Y.Z` on the built commit → GitHub release (title `Fast File Recovery vX.Y.Z`, 2 binaries + `SHA256SUMS.txt`, pre-release flag, latest when stable).
+4. **release.yml** (on the tag, after ci.yml): the tag must equal the version and the changelog section must exist (its notes) → `SHA256SUMS.txt` of both binaries and of GitHub's source archives → GitHub release `Fast File Recovery vX.Y.Z` with the 2 binaries, `SHA256SUMS.txt` and a downloads list.
 
 Release profile: `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` is **not** used (the engine relies on `catch_unwind` to release disk locks), `strip = true`. Windows uses `windows_subsystem = "windows"` in release (no console). `--version` still prints via `AttachConsole(ATTACH_PARENT_PROCESS)`.
 
@@ -428,7 +429,7 @@ Work through the milestones in order. Each milestone ends as a release (§10). T
 - [x] `installer/ffr.iss` (install, update mode, uninstall prompt) + `xtask installer-images`
 - [x] Linux self-install + `--here`/`--uninstall`/`--version`
 - [x] Updater + Check for updates / Update buttons + About screen
-- [x] `build.yml` (was `ci.yml` + `release.yml`), `run.bat`, `xtask bump|release|dist|check`, README skeleton, CHANGELOG
+- [x] `ci.yml` + tag-triggered `release.yml` (was one `build.yml`), `run.bat`, `xtask bump|release|dist|check`, README skeleton, CHANGELOG
 
 **M1: Devices and deep scan**
 - [x] Device enumeration (3 OSes) + disk cards with partition bars + image files

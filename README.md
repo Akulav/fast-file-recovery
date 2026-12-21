@@ -8,9 +8,10 @@
 
 Nothing is ever written to the disk you're saving. No spyware. No telemetry. One file per system that installs and updates itself.
 
-[![Latest release](https://img.shields.io/github/v/release/Akulav/fast-file-recovery?style=for-the-badge&label=release&color=e5383b)](https://github.com/Akulav/fast-file-recovery/releases/latest)
+[![Version](https://img.shields.io/github/v/release/Akulav/fast-file-recovery?style=for-the-badge&label=version&color=8b5cf6)](CHANGELOG.md)
 [![Downloads](https://img.shields.io/github/downloads/Akulav/fast-file-recovery/total?style=for-the-badge&color=f4b740)](https://github.com/Akulav/fast-file-recovery/releases)
-[![Build](https://img.shields.io/github/actions/workflow/status/Akulav/fast-file-recovery/build.yml?branch=main&style=for-the-badge&label=build)](https://github.com/Akulav/fast-file-recovery/actions/workflows/build.yml)
+[![Commits](https://img.shields.io/github/last-commit/Akulav/fast-file-recovery/main?style=for-the-badge&label=updated)](https://github.com/Akulav/fast-file-recovery/commits/main)
+[![Build](https://img.shields.io/github/actions/workflow/status/Akulav/fast-file-recovery/ci.yml?branch=main&style=for-the-badge&label=build)](https://github.com/Akulav/fast-file-recovery/actions/workflows/ci.yml)
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=flat-square&logo=windows&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-x64-FCC624?style=flat-square&logo=linux&logoColor=black)
@@ -18,6 +19,8 @@ Nothing is ever written to the disk you're saving. No spyware. No telemetry. One
 ![License](https://img.shields.io/badge/license-source--available-5c6270?style=flat-square)
 
 ### [⬇ Download the latest release](https://github.com/Akulav/fast-file-recovery/releases/latest)
+
+<sub>Every version is a <a href="https://github.com/Akulav/fast-file-recovery/releases">GitHub Release</a> with one file per system, its source archives (.zip, .tar.gz) and <code>SHA256SUMS.txt</code> with the SHA-256 checksum of each.</sub>
 
 </div>
 
@@ -176,15 +179,13 @@ unmounts its partitions after asking; locks are released on every exit path.
 
 ### Publishing a release
 
-Releases are fully automated by [`.github/workflows/build.yml`](.github/workflows/build.yml):
+Releases follow the convention shared by every Akulav app ([docs/RELEASING.md](docs/RELEASING.md)):
 
-1. Add bullets under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), then `cargo xtask bump patch|minor|major`
-   (updates `Cargo.toml`, `Cargo.lock` and the changelog heading).
-2. Push to `main`.
-3. If no release with that version exists, CI checks formatting and Clippy, tests and builds both systems, tags the
-   commit `vX.Y.Z` and publishes a GitHub release with exactly two programs, `FastFileRecovery-setup.exe`
-   and `fast-file-recovery-linux-x64`, plus `SHA256SUMS.txt`. The notes come from the
-   changelog. A version with a hyphen (`0.2.0-beta.1`) becomes a pre-release.
+1. Add bullets under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), then `cargo xtask bump patch|minor|major` (updates `Cargo.toml`, `Cargo.lock` and the changelog heading).
+2. Commit as `vX.Y.Z: …`, tag `vX.Y.Z` and push the commit and the tag (`cargo xtask release` checks everything first, then does both).
+3. The tag runs [`release.yml`](.github/workflows/release.yml): the checks and builds in
+   [`ci.yml`](.github/workflows/ci.yml) run again, then a GitHub release is published with exactly `FastFileRecovery-setup.exe` and `fast-file-recovery-linux-x64`,
+   plus `SHA256SUMS.txt` (which also covers the source archives). The notes come from the changelog.
 4. Installed copies find the release on GitHub by themselves (20 seconds after start and every 6 hours, or with
    *Check for updates* in About).
 
@@ -213,7 +214,7 @@ iscc /DAppVersion=0.1.3 /DSourceExe=%CD%\target\release\fast-file-recovery.exe i
 ```
 
 It writes `dist\FastFileRecovery-setup.exe`. On Linux the window (GPUI) needs the X11 / Wayland / xkbcommon / Vulkan /
-fontconfig development packages; `.github/workflows/build.yml` lists them.
+fontconfig development packages; `.github/workflows/ci.yml` lists them.
 Build tasks are Rust too (`cargo xtask …`): `dist`, `icons`, `installer-images`, `samples`, `bump`, `release`, `check`.
 Debug builds never offer to install themselves (pass `--here` to a release build for the same).
 
@@ -247,6 +248,8 @@ installer/        Inno Setup script and wizard images
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it works inside and where each piece of the code lives
 - [CHANGELOG.md](CHANGELOG.md): what changed in each version
+- [docs/API.md](docs/API.md): the API reference: the engine API, recovery reports, disk images and their bad-sector maps, the command line and the update check
+- [docs/RELEASING.md](docs/RELEASING.md): versions, the changelog, and how a tag becomes a GitHub release with checksums
 - [CLAUDE.md](CLAUDE.md): notes and rules for working on the code
 
 ## 🙏 Credits

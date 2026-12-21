@@ -2,7 +2,7 @@
 //!
 //! Commands:
 //!   bump patch|minor|major   bump the workspace version, refresh Cargo.lock, roll the changelog
-//!   release [--no-push]      pre-push checks, then `git push` (CI tags and publishes)
+//!   release [--no-push]      pre-push checks, then push main and the `vX.Y.Z` tag (CI publishes)
 //!   icons                    render assets/icon.svg to PNG 16–1024 and icon.ico
 //!   installer-images         render installer/wizard-large.bmp and wizard-small.bmp
 //!   samples                  regenerate the test sample files (crates/ffr-core/tests/samples)
@@ -249,7 +249,10 @@ fn release(no_push: bool) -> Result<()> {
     if no_push {
         return Ok(());
     }
-    run(Command::new("git").arg("push"))
+    // The tag starts .github/workflows/release.yml (docs/RELEASING.md).
+    run(Command::new("git").arg("push"))?;
+    run(Command::new("git").args(["tag", &tag]))?;
+    run(Command::new("git").args(["push", "origin", &tag]))
 }
 
 // ---------------------------------------------------------------- dist / check
