@@ -22,17 +22,20 @@ pub const RELEASE_BUILD: bool = match option_env!("FFR_RELEASE_BUILD") {
     None => false,
 };
 
-/// Release asset names. These are API: installed copies look for them. Never rename.
-pub const ASSET_WINDOWS: &str = "FastFileRecovery-setup.exe";
-pub const ASSET_LINUX: &str = "fast-file-recovery-linux-x64";
-pub const ASSET_SUMS: &str = "SHA256SUMS.txt";
-
-pub fn this_os_asset() -> &'static str {
-    if cfg!(windows) {
-        ASSET_WINDOWS
+/// Release asset names are `<repo>-<version>-<system>`, the same in every Akulav repository. These
+/// are API: installed copies look for them. Never rename.
+pub fn this_os_asset(version: &str) -> String {
+    let system = if cfg!(windows) {
+        "windows-x64-setup.exe"
     } else {
-        ASSET_LINUX
-    }
+        "linux-x64"
+    };
+    format!("fast-file-recovery-{version}-{system}")
+}
+
+/// The checksum list of a release.
+pub fn sums_asset(version: &str) -> String {
+    format!("fast-file-recovery-{version}-SHA256SUMS.txt")
 }
 
 pub fn os_arch() -> String {

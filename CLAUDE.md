@@ -4,10 +4,10 @@
 
 | OS | Target | Release file (the only file for that OS) |
 |---|---|---|
-| Windows 10/11 x64 | `x86_64-pc-windows-msvc` | `FastFileRecovery-setup.exe` |
-| Linux x64 | `x86_64-unknown-linux-gnu` (built natively on Ubuntu 22.04: glibc 2.35+, X11 or Wayland) | `fast-file-recovery-linux-x64` |
+| Windows 10/11 x64 | `x86_64-pc-windows-msvc` | `fast-file-recovery-X.Y.Z-windows-x64-setup.exe` |
+| Linux x64 | `x86_64-unknown-linux-gnu` (built natively on Ubuntu 22.04: glibc 2.35+, X11 or Wayland) | `fast-file-recovery-X.Y.Z-linux-x64` |
 
-The same file does both jobs on each OS: it installs the app the first time and updates it later. There are no separate update packages, no DMG, no MSI and no zip. Each release has two binaries plus `SHA256SUMS.txt`.
+The same file does both jobs on each OS: it installs the app the first time and updates it later. There are no separate update packages, no DMG, no MSI and no zip. Each release has two binaries plus `fast-file-recovery-X.Y.Z-SHA256SUMS.txt` (and, while `OLD_NAMES` in release.yml is on, the same files under their pre-1.1.0 names).
 
 This file is the architecture spec and the working rules. The release workflow, installer, updater, data location, license and README layout follow [Akulav/akulav-mc-launcher](https://github.com/Akulav/akulav-mc-launcher) on purpose. When this file is unclear, do what that project does.
 
@@ -100,7 +100,7 @@ Do not add a dependency that needs a C toolchain beyond MSVC or the system linke
 │  └─ xtask/                  # cargo xtask bump|release|icons|installer-images|dist|check
 └─ .github/workflows/
    ├─ ci.yml                  # checks + builds on every push; reused by release.yml
-   └─ release.yml             # on a vX.Y.Z tag: SHA256SUMS.txt + GitHub release (docs/RELEASING.md)
+   └─ release.yml             # on a vX.Y.Z tag: checksums + GitHub release (docs/RELEASING.md)
 ```
 
 ---
@@ -309,7 +309,7 @@ Events are batched by the engine to at most 10 per second. The GUI drains the ch
 
 ### 8.2 Linux: self-installing binary
 
-`fast-file-recovery-linux-x64`, on start:
+The downloaded Linux program, on start:
 - If it runs from outside the install folder and no install exists → show a small **install dialog** in the window with an **install folder** field (default `~/.local/share/fast-file-recovery`) and "Install" / "Just run it". Install = copy itself to `<folder>/fast-file-recovery`, write `.ffr-install`, remember the folder, `chmod 755`, symlink `~/.local/bin/fast-file-recovery`, write `~/.local/share/applications/fast-file-recovery.desktop` (`Comment=Recover deleted files — Made by Akulav`, `Icon=fast-file-recovery`, `StartupWMClass=fast-file-recovery`), write icons from embedded PNGs into `~/.local/share/icons/hicolor/<size>/apps/`, run `update-desktop-database`/`gtk-update-icon-cache` if present (ignore failures), then relaunch from the install location.
 - If an install exists and this binary is newer → offer "Update installed copy" (into its folder).
 - Flags: `--version`, `--here` (run without installing or prompting), `--portable`, `--uninstall [--delete-data]`.
@@ -318,13 +318,13 @@ Events are batched by the engine to at most 10 per second. The GUI drains the ch
 
 - **Source:** `https://api.github.com/repos/Akulav/fast-file-recovery/releases/latest` (pre-releases only if the current version is a pre-release). The User-Agent is `fast-file-recovery/<version>`.
 - **When:** 20 s after start and every 6 h if "Check automatically" is on (default on), plus the **Check for updates** button. A check never blocks the UI (background thread + channel). Results: up to date / update available (version + notes) / error (shown, retry offered).
-- **Update button:** download the asset for this OS (exact names from the table at the top) into a fresh folder under `<install folder>/update/` (never the temp folder) with a progress bar → download `SHA256SUMS.txt` → **verify SHA-256** (mismatch → delete, error, stop) → apply:
+- **Update button:** download the asset for this OS (exact names from the table at the top) into a fresh folder under `<install folder>/update/` (never the temp folder) with a progress bar → download the release's checksums → **verify SHA-256** (mismatch → delete, error, stop) → apply:
   - Windows: run the setup in update mode (§8.1), exit the app.
   - Linux: write `<install>.new`, `chmod 755`, rename the current binary to `.old`, rename `.new` into place (atomic on the same fs), relaunch, exit. The next start deletes `.old`.
 - **Never during a scan or recovery.** The Update button is disabled with "Finish or stop the current job first."
 - **Local builds never update themselves.** Only CI release builds set `FFR_RELEASE_BUILD=1`, read with `option_env!`. Local builds show "Development build: updates disabled" in About.
 - Nothing installs without the user clicking Update.
-- Release asset names and `SHA256SUMS.txt` are **API**: installed copies look for them. Never rename them.
+- Release asset names (`<repo>-X.Y.Z-<system>`) are **API**: installed copies look for them. Never rename them.
 
 ---
 
@@ -361,7 +361,7 @@ The convention shared by every Akulav app ([docs/RELEASING.md](docs/RELEASING.md
 3. **windows / linux** (each tests, then builds its one file):
    - Windows: `cargo test` → `cargo build --release --locked -p ffr-app` → Inno Setup (`choco install innosetup` when missing) → `FastFileRecovery-setup.exe`.
    - Linux (Ubuntu 22.04): GPUI's window-system dev packages, `cargo test` + the ignored round-trip test → `cargo build --release -p ffr-app` (glibc 2.35+) → `fast-file-recovery-linux-x64`.
-4. **release.yml** (on the tag, after ci.yml): the tag must equal the version and the changelog section must exist (its notes) → `SHA256SUMS.txt` of both binaries and of GitHub's source archives → GitHub release `Fast File Recovery vX.Y.Z` with the 2 binaries, `SHA256SUMS.txt` and a downloads list.
+4. **release.yml** (on the tag, after ci.yml): the tag must equal the version and the changelog section must exist (its notes) → checksums of both binaries and of GitHub's source archives → GitHub release `Fast File Recovery vX.Y.Z` with the 2 binaries, the checksums and a downloads list.
 
 Release profile: `opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` is **not** used (the engine relies on `catch_unwind` to release disk locks), `strip = true`. Windows uses `windows_subsystem = "windows"` in release (no console). `--version` still prints via `AttachConsole(ATTACH_PARENT_PROCESS)`.
 
@@ -405,7 +405,7 @@ Run these and report results honestly. Never claim a check passed without runnin
 
 Centered block: 128 px icon → title → bold tagline "… Made by Akulav." → one line (nothing written to your disk, no spyware, no telemetry, one file per system) → `for-the-badge` badges (release, downloads, build) → `flat-square` badges (Windows, Linux, made with Rust, license source-available) → "⬇ Download the latest release". Then a rule and these sections, each with an emoji in the heading:
 
-1. ⬇️ Download (table: platform, direct `releases/latest/download/<asset>` link, notes; `SHA256SUMS.txt` line) + the **stop using the disk now** warning
+1. ⬇️ Download (table: platform, link to `releases/latest`, notes; checksums line) + the **stop using the disk now** warning
 2. ✨ Features (2×2 HTML table of cards: Safe by design, Finds everything, Fast & light, Always up to date)
 3. 🚀 Getting started (Windows / Linux install steps with the folder choice, recovering files, the `portable.txt` tip)
 4. 📁 Where your data lives (everything in the install folder; table of entries; legacy data is moved in)

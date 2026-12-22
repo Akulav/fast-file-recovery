@@ -2,7 +2,7 @@
 //! Never runs during a scan or recovery, never as root on Linux, never in local builds,
 //! and never installs anything without the user clicking Update.
 
-use crate::branding::{self, ASSET_SUMS, REPO_API_LATEST, REPO_API_RELEASES, VERSION};
+use crate::branding::{self, REPO_API_LATEST, REPO_API_RELEASES, VERSION};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use semver::Version;
 use serde::Deserialize;
@@ -98,11 +98,12 @@ const MAX_ASSET: u64 = 512 << 20;
 
 fn to_release(r: GhRelease) -> Option<Release> {
     let v = Version::parse(r.tag_name.trim_start_matches('v')).ok()?;
-    let asset = r
-        .assets
-        .iter()
-        .find(|a| a.name == branding::this_os_asset())?;
-    let sums = r.assets.iter().find(|a| a.name == ASSET_SUMS)?;
+    let (asset_name, sums_name) = (
+        branding::this_os_asset(&v.to_string()),
+        branding::sums_asset(&v.to_string()),
+    );
+    let asset = r.assets.iter().find(|a| a.name == asset_name)?;
+    let sums = r.assets.iter().find(|a| a.name == sums_name)?;
     if !trusted_url(&asset.browser_download_url) || !trusted_url(&sums.browser_download_url) {
         return None;
     }
@@ -143,7 +144,7 @@ fn check() -> Result<Option<Release>, String> {
     Ok(best.filter(|r| r.version > cur))
 }
 
-/// Parse `SHA256SUMS.txt` (`<hex>  <name>` or `<hex> *<name>`).
+/// Parse a checksum list (`<hex>  <name>` or `<hex> *<name>`).
 pub fn find_sum(sums: &str, name: &str) -> Option<String> {
     sums.lines().find_map(|l| {
         let mut it = l.split_whitespace();
@@ -187,7 +188,8 @@ fn download(rel: &Release, tx: &Sender<Msg>) -> Result<PathBuf, String> {
         return Err("The update link does not point to GitHub, so it was not used.".into());
     }
     let dir = private_dir(&rel.version)?;
-    let path = dir.join(branding::this_os_asset());
+    let name = branding::this_os_asset(&rel.version.to_string());
+    let path = dir.join(&name);
     let resp = get(&rel.asset_url)?;
     let total = resp
         .headers()
@@ -236,7 +238,7 @@ fn download(rel: &Release, tx: &Sender<Msg>) -> Result<PathBuf, String> {
         .body_mut()
         .read_to_string()
         .map_err(|e| e.to_string())?;
-    let want = find_sum(&sums, branding::this_os_asset())
+    let want = find_sum(&sums, &name)
         .ok_or("The release has no checksum for this file, so it was not installed.")?;
     let got: String = hasher
         .finalize()
@@ -403,6 +405,30 @@ mod tests {
             Some("b".repeat(64))
         );
         assert_eq!(find_sum(&s, "nope"), None);
+    }
+
+    #[test]
+    fn release_files_are_found_by_version() {
+        // written out in full: these are what release.yml publishes
+        let system = if cfg!(windows) {
+            "windows-x64-setup.exe"
+        } else {
+            "linux-x64"
+        };
+        let base = "https://github.com/Akulav/fast-file-recovery/releases/download/v1.1.0";
+        let json = format!(
+            r#"{{"tag_name":"v1.1.0","assets":[
+                {{"name":"SHA256SUMS.txt","browser_download_url":"{base}/old","size":1}},
+                {{"name":"fast-file-recovery-1.1.0-{system}","browser_download_url":"{base}/prog","size":7}},
+                {{"name":"fast-file-recovery-1.1.0-SHA256SUMS.txt","browser_download_url":"{base}/sums","size":1}}]}}"#
+        );
+        let parse = |s: &str| to_release(serde_json::from_str(s).unwrap());
+        let r = parse(&json).unwrap();
+        assert_eq!(
+            (r.asset_url, r.sums_url, r.asset_size),
+            (format!("{base}/prog"), format!("{base}/sums"), 7)
+        );
+        assert!(parse(&json.replace("\"v1.1.0\"", "\"v1.2.0\"")).is_none());
     }
 
     #[test]

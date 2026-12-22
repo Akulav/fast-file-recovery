@@ -18,9 +18,11 @@ Nothing is ever written to the disk you're saving. No spyware. No telemetry. One
 ![Rust](https://img.shields.io/badge/made%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white)
 ![License](https://img.shields.io/badge/license-source--available-5c6270?style=flat-square)
 
+[Features](#-features) · [Getting started](#-getting-started) · [Your data](#-where-your-data-lives) · [Command line](#%EF%B8%8F-command-line) · [File types](#-supported-file-types) · [Troubleshooting](#-troubleshooting) · [Docs](#-documentation)
+
 ### [⬇ Download the latest release](https://github.com/Akulav/fast-file-recovery/releases/latest)
 
-<sub>Every version is a <a href="https://github.com/Akulav/fast-file-recovery/releases">GitHub Release</a> with one file per system, its source archives (.zip, .tar.gz) and <code>SHA256SUMS.txt</code> with the SHA-256 checksum of each.</sub>
+<sub>Every version is a <a href="https://github.com/Akulav/fast-file-recovery/releases">GitHub Release</a> with one file per system, its source archives (.zip, .tar.gz) and their SHA-256 checksums.</sub>
 
 </div>
 
@@ -32,10 +34,10 @@ One file per system. The same file installs the app the first time and updates i
 
 | Platform | File | Notes |
 | :-- | :-- | :-- |
-| 🪟 **Windows 10 / 11** (x64) | [`FastFileRecovery-setup.exe`](https://github.com/Akulav/fast-file-recovery/releases/latest/download/FastFileRecovery-setup.exe) | Asks where to install. The app asks for administrator rights when it starts (raw disk access). |
-| 🐧 **Linux** (x64) | [`fast-file-recovery-linux-x64`](https://github.com/Akulav/fast-file-recovery/releases/latest/download/fast-file-recovery-linux-x64) | glibc 2.35+, X11 or Wayland |
+| 🪟 **Windows 10 / 11** (x64) | [`fast-file-recovery-X.Y.Z-windows-x64-setup.exe`](https://github.com/Akulav/fast-file-recovery/releases/latest) | Asks where to install. The app asks for administrator rights when it starts (raw disk access). |
+| 🐧 **Linux** (x64) | [`fast-file-recovery-X.Y.Z-linux-x64`](https://github.com/Akulav/fast-file-recovery/releases/latest) | glibc 2.35+, X11 or Wayland |
 
-Every release also ships `SHA256SUMS.txt` so you can verify your download.
+Every release also has `fast-file-recovery-X.Y.Z-SHA256SUMS.txt`, so you can check your download.
 
 > ⚠️ **Stop using the disk now.** Every new write can overwrite deleted data. Don't install anything on it, and don't
 > recover files back onto it.
@@ -84,7 +86,7 @@ Every release also ships `SHA256SUMS.txt` so you can verify your download.
 ## 🚀 Getting started
 
 ### Windows
-1. Download **`FastFileRecovery-setup.exe`** and run it.
+1. Download **`fast-file-recovery-X.Y.Z-windows-x64-setup.exe`** and run it.
 2. Pick the install folder (default `%LOCALAPPDATA%\Programs\FastFileRecovery`, any folder you can write to works,
    e.g. `D:\Apps\FastFileRecovery`). It adds Start-menu and (optional) Desktop shortcuts and an entry in
    *Settings → Apps*.
@@ -94,8 +96,8 @@ Uninstall from *Settings → Apps*. The uninstaller asks whether to keep your se
 
 ### Linux
 ```bash
-chmod +x fast-file-recovery-linux-x64
-./fast-file-recovery-linux-x64
+chmod +x fast-file-recovery-*-linux-x64
+./fast-file-recovery-*-linux-x64
 ```
 It asks for an install folder (default `~/.local/share/fast-file-recovery`), copies itself there and adds an app-menu
 entry with icons and a `fast-file-recovery` terminal command. *Just run it* skips installing.
@@ -184,14 +186,14 @@ Releases follow the convention shared by every Akulav app ([docs/RELEASING.md](d
 1. Add bullets under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md), then `cargo xtask bump patch|minor|major` (updates `Cargo.toml`, `Cargo.lock` and the changelog heading).
 2. Commit as `vX.Y.Z: …`, tag `vX.Y.Z` and push the commit and the tag (`cargo xtask release` checks everything first, then does both).
 3. The tag runs [`release.yml`](.github/workflows/release.yml): the checks and builds in
-   [`ci.yml`](.github/workflows/ci.yml) run again, then a GitHub release is published with exactly `FastFileRecovery-setup.exe` and `fast-file-recovery-linux-x64`,
-   plus `SHA256SUMS.txt` (which also covers the source archives). The notes come from the changelog.
+   [`ci.yml`](.github/workflows/ci.yml) run again, then a GitHub release is published with `fast-file-recovery-X.Y.Z-windows-x64-setup.exe`, `fast-file-recovery-X.Y.Z-linux-x64`
+   and `fast-file-recovery-X.Y.Z-SHA256SUMS.txt` (which also covers the source archives). The notes come from the changelog.
 4. Installed copies find the release on GitHub by themselves (20 seconds after start and every 6 hours, or with
    *Check for updates* in About).
 
 ### How updates are applied
 
-*Update* downloads this system's file into the install folder (`update/`), checks it against `SHA256SUMS.txt`, then
+*Update* downloads this system's file into the install folder (`update/`), checks it against the release's checksums, then
 
 - **Windows:** runs `FastFileRecovery-setup.exe /VERYSILENT /UPDATE` with the current install folder. The setup closes the
   app, installs into the same folder and starts the new version.

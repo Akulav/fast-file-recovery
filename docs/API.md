@@ -164,9 +164,9 @@ Build tooling in Rust (no npm, no shell scripts):
 
 Only in CI release builds (`FFR_RELEASE_BUILD`) with `auto_update` on: `GET
 https://api.github.com/repos/Akulav/fast-file-recovery/releases/latest`, the tag parsed as SemVer after dropping
-`v`. The release must have this system's file and `SHA256SUMS.txt`, both served from `https://github.com/` or
+`v`. The release must have this system's file and `fast-file-recovery-X.Y.Z-SHA256SUMS.txt`, both served from `https://github.com/` or
 `https://objects.githubusercontent.com/` (anything else is ignored), and the file may not exceed 512 MiB. The
-download must match its line in `SHA256SUMS.txt` before the setup runs in update mode (Windows) or the program is
+download must match its line in the release's checksums before the setup runs in update mode (Windows) or the program is
 swapped (Linux).
 
 ### Release files
@@ -175,6 +175,6 @@ Their names are API: installed copies look for them. They never change.
 
 | File | System |
 |---|---|
-| `FastFileRecovery-setup.exe` | Windows 10/11 x64: Inno Setup, installs and updates the same folder |
-| `fast-file-recovery-linux-x64` | Linux x64 (glibc 2.35+): the program, installs itself |
-| `SHA256SUMS.txt` | SHA-256 of both and of the source archives (`fast-file-recovery-X.Y.Z.zip`, `.tar.gz`) |
+| `fast-file-recovery-X.Y.Z-windows-x64-setup.exe` | Windows 10/11 x64: Inno Setup, installs and updates the same folder |
+| `fast-file-recovery-X.Y.Z-linux-x64` | Linux x64 (glibc 2.35+): the program, installs itself |
+| `fast-file-recovery-X.Y.Z-SHA256SUMS.txt` | SHA-256 of both and of the source archives (`fast-file-recovery-X.Y.Z.zip`, `.tar.gz`) |
